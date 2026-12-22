@@ -10,12 +10,12 @@
 
 export type Tecnica = 'perola' | 'bulk';
 export type Ferramenta =
-  | 'primer' | 'ar' | 'polimero' | 'monomero' | 'catalisador'
-  | 'pincel' | 'colher' | 'centrix' | 'pino' | 'sonda';
+  | 'primer' | 'ar' | 'monomero' | 'catalisador'
+  | 'pincel' | 'espatula' | 'colher' | 'casulo' | 'seringa' | 'pino' | 'sonda';
 export type Zona = 'liquido' | 'po' | 'pote' | 'gaze' | 'dente';
 export type EtapaId =
   | 'primer' | 'secar' | 'po' | 'monomero' | 'catalisador' | 'ativar' | 'molhar'
-  | 'perolas' | 'colher' | 'misturar' | 'injetar' | 'pino' | 'excesso' | 'fim';
+  | 'perolas' | 'virar' | 'misturar' | 'injetar' | 'pino' | 'excesso' | 'fim';
 
 export const PRIMER_S = 20;
 export const GOTAS_MONOMERO = 4;
@@ -24,6 +24,8 @@ export const TRABALHO_S = 80;
 export const LIQUIDO_S = 300;
 export const PRESA_S = 450;
 export const PEROLAS = 3;
+/** Duração do gesto de virar o casulo do pó sobre o do líquido. */
+export const VIRADA_S = 2.4;
 export const JANELA: [number, number] = [0.42, 0.8];
 /** Aceleração das esperas longas. O tempo de trabalho corre em tempo real. */
 export const ACEL_PRIMER = 4;
@@ -36,7 +38,10 @@ export interface Estado {
   monomero: number;
   catalisador: number;
   ativacao: number;
+  /** pó dispensado no casulo da direita */
   po: number;
+  /** Bulk-Mix: quanto desse pó já caiu sobre o líquido ativado */
+  virado: number;
   mistura: number;
   colherCheia: boolean;
   colheradas: number;
@@ -44,7 +49,7 @@ export interface Estado {
   gesto: number;
   molhado: number;
   perolas: number;
-  centrix: number;
+  seringa: number;
   canal: number;
   pino: number;
   presa: number;
@@ -67,15 +72,15 @@ export interface Resposta {
 }
 
 export const inicial = (tecnica: Tecnica): Estado => ({
-  tecnica, primer: 0, seco: 0, monomero: 0, catalisador: 0, ativacao: 0, po: 0, mistura: 0,
+  tecnica, primer: 0, seco: 0, monomero: 0, catalisador: 0, ativacao: 0, po: 0, virado: 0, mistura: 0,
   colherCheia: false, colheradas: 0, pincel: 'limpo', gesto: 0, molhado: 0, perolas: 0,
-  centrix: 0, canal: 0, pino: 0, presa: 0, excesso: 0,
+  seringa: 0, canal: 0, pino: 0, presa: 0, excesso: 0,
   idadeLiquido: 0, idadeMistura: 0, trabalhoUsado: 0, perdido: null, trocas: 0, erros: [],
 });
 
 export const ETAPAS: Record<Tecnica, EtapaId[]> = {
   perola: ['primer', 'secar', 'po', 'monomero', 'catalisador', 'ativar', 'molhar', 'perolas'],
-  bulk: ['primer', 'secar', 'monomero', 'catalisador', 'ativar', 'colher', 'misturar', 'injetar', 'pino', 'excesso'],
+  bulk: ['primer', 'secar', 'po', 'monomero', 'catalisador', 'ativar', 'virar', 'misturar', 'injetar', 'pino', 'excesso'],
 };
 
 export const TITULOS: Record<EtapaId, string> = {
@@ -87,7 +92,7 @@ export const TITULOS: Record<EtapaId, string> = {
   ativar: 'Ativar o líquido',
   molhar: 'Molhar a superfície',
   perolas: 'Formar e aplicar a pérola',
-  colher: 'Uma colher pequena de pó',
+  virar: 'Virar o pó sobre o líquido',
   misturar: 'Misturar o cimento',
   injetar: 'Preencher o conduto',
   pino: 'Assentar o pino',
@@ -104,14 +109,14 @@ export function etapa(s: Estado): EtapaId {
   if (s.seco < 1) return 'secar';
   if (s.tecnica === 'perola') {
     if (s.perolas >= PEROLAS) return 'fim';
-    if (s.po < 1) return 'po';
   } else if (s.excesso >= 1) return 'fim';
   else if (s.pino >= 1) return 'excesso';
+  if (s.po < 1) return 'po';
   if (s.monomero < GOTAS_MONOMERO) return 'monomero';
   if (s.catalisador < GOTAS_CATALISADOR) return 'catalisador';
   if (s.ativacao < 1) return 'ativar';
   if (s.tecnica === 'perola') return s.molhado < 1 ? 'molhar' : 'perolas';
-  if (s.po < 1) return 'colher';
+  if (s.virado < 1) return 'virar';
   if (s.mistura < 1) return 'misturar';
   if (s.canal < 1) return 'injetar';
   return 'pino';
@@ -122,18 +127,18 @@ export function guia(s: Estado): { ferramenta: Ferramenta; zona: Zona } | null {
   switch (etapa(s)) {
     case 'primer': return { ferramenta: 'primer', zona: 'dente' };
     case 'secar': return { ferramenta: 'ar', zona: 'dente' };
-    case 'po': return { ferramenta: 'polimero', zona: 'po' };
+    case 'po': return { ferramenta: 'colher', zona: s.colherCheia ? 'po' : 'pote' };
     case 'monomero': return { ferramenta: 'monomero', zona: 'liquido' };
     case 'catalisador': return { ferramenta: 'catalisador', zona: 'liquido' };
-    case 'ativar': case 'misturar': return { ferramenta: 'pincel', zona: 'liquido' };
+    case 'ativar': case 'misturar': return { ferramenta: 'espatula', zona: 'liquido' };
     case 'molhar': return { ferramenta: 'pincel', zona: s.pincel === 'molhado' ? 'dente' : 'liquido' };
     case 'perolas':
       return {
         ferramenta: 'pincel',
         zona: ({ sujo: 'gaze', limpo: 'liquido', molhado: 'po', perola: 'dente' } as const)[s.pincel],
       };
-    case 'colher': return { ferramenta: 'colher', zona: s.colherCheia ? 'liquido' : 'pote' };
-    case 'injetar': return { ferramenta: 'centrix', zona: s.centrix < 1 ? 'liquido' : 'dente' };
+    case 'virar': return { ferramenta: 'casulo', zona: 'liquido' };
+    case 'injetar': return { ferramenta: 'seringa', zona: s.seringa < 1 ? 'liquido' : 'dente' };
     case 'pino': return { ferramenta: 'pino', zona: 'dente' };
     case 'excesso': return { ferramenta: 'sonda', zona: 'dente' };
     default: return null;
@@ -148,10 +153,12 @@ export function instrucao(s: Estado): string {
   switch (etapa(s)) {
     case 'primer': return `Pegue o aplicador e mantenha sobre ${alvo} por 20 segundos.`;
     case 'secar': return `Direcione o jato de ar para ${alvo} até a superfície secar.`;
-    case 'po': return 'Leve o frasco branco ao casulo da direita. O pó fica separado do líquido.';
+    case 'po':
+      if (!s.colherCheia) return 'Encha o lado 1.0 do dosador no pote de polímero.';
+      return s.tecnica === 'perola' ? 'Despeje no casulo da direita. O pó fica separado do líquido.' : 'Despeje no casulo da direita. Depois ele será virado sobre o líquido.';
     case 'monomero': return 'Vire o frasco âmbar sobre o casulo da esquerda. Cada toque solta uma gota.';
     case 'catalisador': return 'Com a seringa na vertical, gire a rosca para soltar uma única gota.';
-    case 'ativar': return 'Mexa de leve com o pincel. Essa mistura é o líquido ativado.';
+    case 'ativar': return 'Mexa de leve com a espátula de mistura. O resultado é o líquido ativado.';
     case 'molhar':
       return s.pincel === 'molhado' ? 'Pincele o líquido ativado sobre a trinca.' : 'Molhe a ponta do pincel no líquido ativado.';
     case 'perolas':
@@ -161,11 +168,10 @@ export function instrucao(s: Estado): string {
         molhado: 'Encoste a ponta molhada no pó. A pérola se forma sozinha.',
         perola: 'Leve a pérola até a trinca. Ao tocar, ela se espalha.',
       }[s.pincel];
-    case 'colher':
-      return s.colherCheia ? 'Despeje a colher no líquido ativado.' : 'Encha o lado pequeno da colher no pote de polímero.';
-    case 'misturar': return 'Misture até ficar cremoso. O tempo de trabalho já está correndo.';
+    case 'virar': return 'Pegue o casulo do pó e vire sobre o líquido ativado.';
+    case 'misturar': return 'Misture com a espátula até ficar cremoso. São 80 segundos a partir do primeiro movimento.';
     case 'injetar':
-      return s.centrix < 1 ? 'Carregue a seringa com o cimento do casulo.' : 'Injete do fundo para a borda, recuando a ponta.';
+      return s.seringa < 1 ? 'Carregue a seringa de inserção com o cimento do casulo.' : 'Injete do fundo para a borda, recuando a ponta.';
     case 'pino': return 'Assente o pino no conduto antes que o cimento gelifique.';
     case 'excesso':
       return s.presa < JANELA[0]
@@ -213,7 +219,7 @@ export function usar(s: Estado, f: Ferramenta, zona: Zona, dt: number): Resposta
   if (f === 'monomero' || f === 'catalisador') return gota(s, f, zona);
   const e = etapa(s);
   if (e === 'fim') return { estado: s, completou: true };
-  const usaCasulo = zona === 'liquido' || (f === 'centrix' && zona === 'dente') || (f === 'pino' && zona === 'dente')
+  const usaCasulo = zona === 'liquido' || (f === 'seringa' && zona === 'dente') || (f === 'pino' && zona === 'dente')
     || (f === 'pincel' && s.tecnica === 'perola');
   if (s.perdido && usaCasulo) return falha(s, instrucao(s), false);
 
@@ -232,14 +238,6 @@ export function usar(s: Estado, f: Ferramenta, zona: Zona, dt: number): Resposta
   }
   if (e === 'primer' || e === 'secar') return falha(s, 'A superfície vem primeiro: primer por 20 segundos e secagem.');
 
-  if (f === 'polimero') {
-    if (zona === 'liquido') return falha(s, 'Nesta técnica o pó não vai no líquido. Ele fica no casulo da direita.');
-    if (zona !== 'po') return falha(s, 'Dispense o pó no casulo da direita.');
-    if (s.po >= 1) return { estado: s, completou: true };
-    const po = sobe(s.po, dt, 1.5);
-    return { estado: { ...s, po }, ativo: true, completou: po >= 1 };
-  }
-
   if (f === 'colher') {
     if (zona === 'pote') {
       if (s.colherCheia || s.po >= 1) return { estado: s, completou: true };
@@ -247,25 +245,45 @@ export function usar(s: Estado, f: Ferramenta, zona: Zona, dt: number): Resposta
       if (gesto < 1) return { estado: { ...s, gesto }, ativo: true };
       return { estado: { ...s, gesto: 0, colherCheia: true }, completou: true };
     }
-    if (zona !== 'liquido') return falha(s, 'A colher leva o pó do pote para o casulo.');
-    if (e !== 'colher') return falha(s, s.po >= 1 ? 'Uma colher pequena basta para 4 gotas.' : 'Ative o líquido antes de somar o pó.');
-    if (!s.colherCheia) return falha(s, 'A colher está vazia.', false);
+    if (zona === 'liquido') return s.tecnica === 'perola'
+      ? falha(s, 'Nesta técnica o pó não vai no líquido. Ele fica no casulo da direita.')
+      : falha(s, 'Dispense o pó no casulo da direita. Depois é só virar um casulo no outro.', false);
+    if (zona !== 'po') return falha(s, 'O dosador leva o pó do pote para o casulo da direita.');
+    if (s.po >= 1) return { estado: s, completou: true };
+    if (!s.colherCheia) return falha(s, 'O dosador está vazio. Encha no pote antes.', false);
     const po = sobe(s.po, dt, 0.9);
     return { estado: { ...s, po, colherCheia: po < 1, colheradas: po >= 1 ? 1 : 0 }, ativo: true, completou: po >= 1 };
   }
 
+  if (f === 'casulo') {
+    if (s.po < 1) return falha(s, 'O casulo do pó está vazio. Encha com o dosador antes.', false);
+    if (zona !== 'liquido') return falha(s, 'O pó deste casulo vai sobre o líquido ativado.', false);
+    if (s.virado >= 1) return { estado: s, completou: true };
+    if (e !== 'virar') return falha(s, 'Ative o líquido antes de virar o pó sobre ele.');
+    const virado = sobe(s.virado, dt, VIRADA_S);
+    return { estado: { ...s, virado }, ativo: true, completou: virado >= 1 };
+  }
+
+  const incompleto = e === 'monomero' || e === 'catalisador' || e === 'po';
+  if (f === 'espatula') {
+    if (zona === 'pote') return falha(s, 'A espátula mistura. Para o pó, use o dosador.', false);
+    if (zona === 'po') return falha(s, s.tecnica === 'perola' ? 'Nesta técnica o pó fica seco no casulo dele. A espátula mexe só o líquido.' : 'A mistura é no casulo do líquido, depois de virar o pó sobre ele.', false);
+    if (zona !== 'liquido') return falha(s, 'A espátula de mistura trabalha dentro do casulo.', false);
+    if (incompleto) return falha(s, 'O líquido ainda não está completo: 4 gotas de monômero e 1 de Catalyst V.');
+    if (e === 'ativar') {
+      const ativacao = sobe(s.ativacao, dt, 2.4);
+      return { estado: { ...s, ativacao }, ativo: true, completou: ativacao >= 1 };
+    }
+    if (e === 'misturar') {
+      const mistura = sobe(s.mistura, dt, 5);
+      return { estado: { ...s, mistura }, ativo: true, completou: mistura >= 1 };
+    }
+    return { estado: s, completou: true };
+  }
   if (f === 'pincel') {
     if (zona === 'liquido') {
-      if (e === 'monomero' || e === 'catalisador' || e === 'po') return falha(s, 'O líquido ainda não está completo: 4 gotas de monômero e 1 de Catalyst V.');
-      if (e === 'ativar') {
-        const ativacao = sobe(s.ativacao, dt, 2.4);
-        return { estado: { ...s, ativacao, pincel: 'molhado' }, ativo: true, completou: ativacao >= 1 };
-      }
-      if (e === 'misturar') {
-        const mistura = sobe(s.mistura, dt, 5);
-        return { estado: { ...s, mistura }, ativo: true, completou: mistura >= 1 };
-      }
-      if (s.tecnica === 'bulk') return { estado: s, completou: true };
+      if (incompleto) return falha(s, 'O líquido ainda não está completo: 4 gotas de monômero e 1 de Catalyst V.');
+      if (e === 'ativar') return falha(s, 'Misture antes com a espátula. O pincel entra com o líquido já ativado.', false);
       if (s.pincel === 'sujo') return falha(s, 'Limpe a ponta na gaze antes, ou o resto de pó contamina o líquido.');
       if (s.pincel === 'perola') return falha(s, 'A pérola se desmancha no líquido. Leve-a direto ao dente.');
       if (s.pincel === 'molhado') return { estado: s, completou: true };
@@ -273,9 +291,7 @@ export function usar(s: Estado, f: Ferramenta, zona: Zona, dt: number): Resposta
       if (gesto < 1) return { estado: { ...s, gesto }, ativo: true };
       return { estado: { ...s, gesto: 0, pincel: 'molhado' }, completou: true };
     }
-    if (zona === 'pote') return falha(s, 'Pincel no pote de estoque contamina o pó. Use a colher.');
-    if (s.tecnica === 'bulk') return falha(s, zona === 'dente' && s.mistura >= 1
-      ? 'Nesta prática o conduto é preenchido com a seringa.' : 'No Bulk-Mix o pincel trabalha dentro do casulo.', false);
+    if (zona === 'pote') return falha(s, 'Pincel no pote de estoque contamina o pó. Use o dosador.');
     if (zona === 'gaze') {
       if (s.pincel === 'limpo') return { estado: s, completou: true };
       const gesto = sobe(s.gesto, dt, 0.8);
@@ -303,15 +319,15 @@ export function usar(s: Estado, f: Ferramenta, zona: Zona, dt: number): Resposta
     return { estado: { ...s, gesto: 0, pincel: 'sujo', perolas: s.perolas + 1 }, completou: true };
   }
 
-  if (f === 'centrix') {
+  if (f === 'seringa') {
     if (zona === 'liquido') {
       if (e !== 'injetar') return falha(s, s.canal >= 1 ? 'O conduto já está preenchido.' : 'Termine a mistura antes de carregar a seringa.');
-      if (s.centrix >= 1) return { estado: s, completou: true };
-      const centrix = sobe(s.centrix, dt, 1.6);
-      return { estado: { ...s, centrix }, ativo: true, completou: centrix >= 1 };
+      if (s.seringa >= 1) return { estado: s, completou: true };
+      const seringa = sobe(s.seringa, dt, 1.6);
+      return { estado: { ...s, seringa }, ativo: true, completou: seringa >= 1 };
     }
     if (zona !== 'dente') return falha(s, 'A seringa vai do casulo para o conduto.');
-    if (s.centrix < 1) return falha(s, 'A seringa está vazia. Carregue no casulo.');
+    if (s.seringa < 1) return falha(s, 'A seringa está vazia. Carregue no casulo.');
     if (s.canal >= 1) return { estado: s, completou: true };
     const canal = sobe(s.canal, dt, 4.5);
     return { estado: { ...s, canal }, ativo: true, completou: canal >= 1 };
@@ -342,7 +358,7 @@ export function passar(s: Estado, dt: number): Resposta {
   if (e === 'fim') return { estado: s };
   let n = s;
   if (s.pino >= 1) return { estado: { ...s, presa: Math.min(1, s.presa + (dt * ACEL_PRESA) / PRESA_S) } };
-  if (s.catalisador > 0 && s.po < 1 || (s.catalisador > 0 && s.tecnica === 'perola')) n = { ...n, idadeLiquido: s.idadeLiquido + dt };
+  if (s.catalisador > 0 && s.mistura === 0) n = { ...n, idadeLiquido: s.idadeLiquido + dt };
   if (s.tecnica === 'bulk' && s.mistura > 0) n = { ...n, idadeMistura: s.idadeMistura + dt };
   if (!n.perdido && n.idadeMistura > TRABALHO_S)
     return falha({ ...n, perdido: 'gel' }, 'O cimento gelificou antes do assentamento.');
@@ -355,8 +371,8 @@ export function passar(s: Estado, dt: number): Resposta {
 export function trocarCasulo(s: Estado): Estado {
   return {
     ...s, monomero: 0, catalisador: 0, ativacao: 0, mistura: 0, idadeLiquido: 0, idadeMistura: 0,
-    po: s.tecnica === 'perola' ? s.po : 0, colherCheia: false, colheradas: 0, gesto: 0,
-    pincel: 'limpo', centrix: 0, canal: 0, pino: 0, perdido: null, trocas: s.trocas + 1,
+    po: s.virado > 0 ? 0 : s.po, virado: 0, colherCheia: false, colheradas: 0, gesto: 0,
+    pincel: 'limpo', seringa: 0, canal: 0, pino: 0, perdido: null, trocas: s.trocas + 1,
   };
 }
 
@@ -364,7 +380,8 @@ export function progresso(s: Estado): number {
   switch (etapa(s)) {
     case 'primer': return s.primer / PRIMER_S;
     case 'secar': return s.seco;
-    case 'po': case 'colher': return s.po;
+    case 'po': return s.po;
+    case 'virar': return s.virado;
     case 'monomero': return s.monomero / GOTAS_MONOMERO;
     case 'ativar': return s.ativacao;
     case 'molhar': return s.molhado;

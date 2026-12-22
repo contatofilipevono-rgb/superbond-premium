@@ -162,6 +162,15 @@ tbody th { font-weight: 600; }
 .tempos { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 28px; margin-top: 44px; }
 .tempos strong { display: block; font-size: 2.7rem; letter-spacing: -0.04em; font-weight: 600; line-height: 1; }
 .tempos span { display: block; margin-top: 8px; color: var(--suave); font-size: 0.97rem; max-width: 25ch; }
+.caixa { margin-top: 30px; }
+.caixa-foto { position: relative; }
+.caixa-foto img { width: 100%; height: auto; display: block; border-radius: var(--raio); }
+.caixa-foto span { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; display: grid; place-items: center; border-radius: 50%; background: var(--escuro); color: #fff; font-size: 0.82rem; font-weight: 600; line-height: 1; box-shadow: 0 0 0 2px #fff; }
+.caixa ol { list-style: none; padding: 0; margin: 22px 0 0; counter-reset: kit; display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); column-gap: 32px; }
+.caixa li { counter-increment: kit; display: grid; grid-template-columns: 2em minmax(0, 1fr); align-content: start; padding: 11px 0; border-bottom: 1px solid var(--linha); font-size: 0.97rem; line-height: 1.35; }
+.caixa li::before { content: counter(kit); grid-row: span 2; color: var(--ambar); font-weight: 600; }
+.caixa li strong { font-weight: 600; } .caixa li span { color: var(--suave); }
+@media (max-width: 560px) { .caixa-foto span { width: 20px; height: 20px; margin: -10px 0 0 -10px; font-size: 0.7rem; box-shadow: 0 0 0 1.5px #fff; } }
 .passos { margin-top: 34px; display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 40px 26px; }
 .passos img { width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--raio); display: block; background: #d3e0db; }
 .passos h3 { margin-top: 14px; }

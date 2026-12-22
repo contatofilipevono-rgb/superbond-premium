@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /* ------------------------------------------------------------------ util */
@@ -25,7 +24,7 @@ export function torno(pontos: [number, number, number?][], seg = 72): THREE.Buff
   return new THREE.LatheGeometry(v2(out), seg);
 }
 
-function malha(g: THREE.BufferGeometry, m: THREE.Material, sombra = true) {
+export function malha(g: THREE.BufferGeometry, m: THREE.Material, sombra = true) {
   const o = new THREE.Mesh(g, m);
   o.castShadow = sombra; o.receiveShadow = true;
   return o;
@@ -45,7 +44,7 @@ function canelada(r0: number, r1: number, h: number, dentes: number, prof: numbe
   return malha(g, mat);
 }
 
-function tubo(pts: [number, number, number][], raio: number | ((t: number) => number), mat: THREE.Material, seg = 80, lados = 20) {
+export function tubo(pts: [number, number, number][], raio: number | ((t: number) => number), mat: THREE.Material, seg = 80, lados = 20) {
   const curva = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)), false, 'centripetal');
   const g = new THREE.TubeGeometry(curva, seg, 1, lados, false);
   const p = g.attributes.position, c = new THREE.Vector3(), q = new THREE.Vector3();
@@ -63,21 +62,44 @@ function tubo(pts: [number, number, number][], raio: number | ((t: number) => nu
 
 /* ------------------------------------------------------------- materiais */
 
-const fis = (o: THREE.MeshPhysicalMaterialParameters) => new THREE.MeshPhysicalMaterial(o);
+export const fis = (o: THREE.MeshPhysicalMaterialParameters) => new THREE.MeshPhysicalMaterial(o);
+
+function texturaRecartilha() {
+  const t = rotuloTextura(64, 64, (c) => {
+    c.fillStyle = '#fff'; c.fillRect(0, 0, 64, 64); c.strokeStyle = '#000'; c.lineWidth = 11;
+    for (const s of [-1, 1]) for (const d of [-64, 0, 64]) { c.beginPath(); c.moveTo(d, s > 0 ? 0 : 64); c.lineTo(d + 64, s > 0 ? 64 : 0); c.stroke(); }
+  });
+  t.colorSpace = THREE.NoColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(22, 16); return t;
+}
+function texturaPo() {
+  const n = 256, t = rotuloTextura(n, n, (c) => {
+    const im = c.createImageData(n, n); let s = 7;
+    for (let i = 0; i < n * n; i++) { s = (s * 16807) % 2147483647; const v = 90 + (s % 165); im.data.set([v, v, v, 255], i * 4); }
+    c.putImageData(im, 0, 0);
+  });
+  t.colorSpace = THREE.NoColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; return t;
+}
 
 export function criarMateriais() {
   return {
-    ambar: fis({ color: '#6b2408', roughness: 0.09, clearcoat: 1, clearcoatRoughness: 0.03, transparent: true, opacity: 0.93, envMapIntensity: 1.25 }),
-    liquidoAmbar: fis({ color: '#2f0d02', roughness: 0.35 }),
-    azulTampa: fis({ color: '#7dbbe6', roughness: 0.42, sheen: 0.3 }),
-    azulPrimer: fis({ color: '#1f63b8', roughness: 0.38 }),
-    marinho: fis({ color: '#101f3d', roughness: 0.14, clearcoat: 1, clearcoatRoughness: 0.05 }),
-    lilas: fis({ color: '#a78cc9', roughness: 0.42 }),
+    ambar: fis({ color: '#6a2412', roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.03, transparent: true, opacity: 0.93, envMapIntensity: 1.25 }),
+    bico: fis({ color: '#8a4526', roughness: 0.4, clearcoat: 0.3 }),
+    azulTampa: fis({ color: '#86bdf0', roughness: 0.36, clearcoat: 0.35, clearcoatRoughness: 0.35 }),
+    azulPrimer: fis({ color: '#2f6ae0', roughness: 0.34, clearcoat: 0.35, clearcoatRoughness: 0.35 }),
+    marinho: fis({ color: '#132c57', roughness: 0.14, clearcoat: 1, clearcoatRoughness: 0.05 }),
+    pretoTampa: fis({ color: '#141617', roughness: 0.3, clearcoat: 0.5, clearcoatRoughness: 0.3 }),
+    rosado: fis({ color: '#f2e6eb', roughness: 0.36, clearcoat: 0.3, clearcoatRoughness: 0.4 }),
+    roxo: fis({ color: '#a45bc4', roughness: 0.35, clearcoat: 0.4 }),
+    pretoFosco: fis({ color: '#292b2d', roughness: 0.52, clearcoat: 0.12, clearcoatRoughness: 0.5 }),
+    fume: fis({ color: '#23292d', roughness: 0.18, transparent: true, opacity: 0.9, clearcoat: 1 }),
+    prata: fis({ color: '#b4bbc1', metalness: 0.85, roughness: 0.34 }),
+    niquel: fis({ color: '#dcd3bd', metalness: 1, roughness: 0.2 }),
+    recartilha: fis({ color: '#d3d7da', metalness: 1, roughness: 0.3, bumpMap: texturaRecartilha(), bumpScale: 2.2 }),
     branco: fis({ color: '#f4f4f1', roughness: 0.36, clearcoat: 0.3, clearcoatRoughness: 0.4 }),
-    menta: fis({ color: '#a9dcc3', roughness: 0.4, transparent: true, opacity: 0.94, clearcoat: 0.4, clearcoatRoughness: 0.35 }),
-    creme: fis({ color: '#efe5c4', roughness: 0.4, clearcoat: 0.35, clearcoatRoughness: 0.3 }),
-    suporte: fis({ color: '#a3adb0', roughness: 0.52 }),
-    casulo: fis({ color: '#434b50', roughness: 0.48, side: THREE.DoubleSide }),
+    menta: fis({ color: '#b5dcc4', roughness: 0.36, clearcoat: 0.3, clearcoatRoughness: 0.4 }),
+    creme: fis({ color: '#efe6c8', roughness: 0.38, clearcoat: 0.35, clearcoatRoughness: 0.3 }),
+    suporte: fis({ color: '#b3babd', roughness: 0.46, clearcoat: 0.12, clearcoatRoughness: 0.5 }),
+    casulo: fis({ color: '#4a5259', roughness: 0.34, metalness: 0.25, clearcoat: 0.4, clearcoatRoughness: 0.3, side: THREE.DoubleSide }),
     aco: fis({ color: '#d3d7da', metalness: 1, roughness: 0.2 }),
     acoFosco: fis({ color: '#b3babf', metalness: 1, roughness: 0.38 }),
     preto: fis({ color: '#17191b', roughness: 0.5 }),
@@ -87,7 +109,7 @@ export function criarMateriais() {
     pontaAzul: fis({ color: '#3d8fd6', roughness: 0.35 }),
     pontaVerde: fis({ color: '#46b48c', roughness: 0.4 }),
     cerdas: fis({ color: '#efe9dc', roughness: 0.8 }),
-    po: fis({ color: '#fbfaf5', roughness: 1, sheen: 0.6, sheenRoughness: 0.9 }),
+    po: fis({ color: '#fbfaf5', roughness: 1, sheen: 0.6, sheenRoughness: 0.9, bumpMap: texturaPo(), bumpScale: 1.6 }),
     resina: fis({ color: '#f2e6c6', roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.12 }),
     guta: fis({ color: '#d9683c', roughness: 0.6 }),
     fibra: fis({ color: '#e6efe9', roughness: 0.16, clearcoat: 1, transparent: true, opacity: 0.92 }),
@@ -100,9 +122,9 @@ export type Materiais = ReturnType<typeof criarMateriais>;
 
 /* --------------------------------------------------------------- rótulos */
 
-const FONTE = '"Host Grotesk Variable", system-ui, sans-serif';
+export const FONTE = '"Host Grotesk Variable", system-ui, sans-serif';
 
-function rotuloTextura(w: number, h: number, desenha: (c: CanvasRenderingContext2D) => void) {
+export function rotuloTextura(w: number, h: number, desenha: (c: CanvasRenderingContext2D) => void) {
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
   desenha(cv.getContext('2d')!);
   const t = new THREE.CanvasTexture(cv);
@@ -110,70 +132,9 @@ function rotuloTextura(w: number, h: number, desenha: (c: CanvasRenderingContext
   return t;
 }
 
-function rotulo(cor: string, linhas: [string, string], volume: string, prop: number, fundo = '#fbfbf8') {
-  const W = Math.round(620 * prop);
-  return rotuloTextura(W, 620, (c) => {
-    c.fillStyle = fundo; c.fillRect(0, 0, W, 620);
-    c.fillStyle = cor; c.fillRect(0, 0, W, 26);
-    const x = W / 2 - 230;
-    c.fillStyle = cor; c.font = `italic 600 64px ${FONTE}`; c.fillText('Super-Bond', x, 128);
-    c.fillStyle = '#1a2322'; c.font = `700 92px ${FONTE}`;
-    c.fillText(linhas[0], x, 250); c.fillText(linhas[1], x, 342);
-    c.fillStyle = cor; c.fillRect(x, 384, 330, 58);
-    c.fillStyle = '#fff'; c.font = `600 38px ${FONTE}`; c.fillText(volume, x + 18, 426);
-    c.fillStyle = '#5d6a68'; c.font = `500 30px ${FONTE}`;
-    c.fillText('4-META / MMA-TBB', x, 506); c.fillText('Uso odontológico', x, 550);
-  });
-}
-
-function faixa(r: number, h: number, tex: THREE.Texture, volta = Math.PI * 1.5) {
+export function faixa(r: number, h: number, tex: THREE.Texture, volta = Math.PI * 1.5) {
   const g = new THREE.CylinderGeometry(r, r, h, 64, 1, true, -volta / 2, volta);
   return malha(g, fis({ map: tex, roughness: 0.46, clearcoat: 0.25, clearcoatRoughness: 0.4 }), false);
-}
-
-/* ------------------------------------------------------ frascos e pontas
- * Convenção: a origem de cada ferramenta é a sua ponta útil.
- * Frascos crescem para -y (em pé); instrumentos crescem para +y.          */
-
-function frasco(M: Materiais, o: {
-  r: number; h: number; vidro: THREE.Material; bico: THREE.Material; tampa: THREE.Material;
-  rotulo: THREE.Texture; altRotulo: number; rTampa: number; hTampa: number;
-}) {
-  const g = new THREE.Group();
-  const bicoH = 0.95, pescoco = 0.55;
-  const topo = -bicoH - pescoco, base = topo - o.h;
-  g.add(malha(torno([[0, base], [o.r, base, 0.16], [o.r, topo - 0.32, 0.5], [o.rTampa * 0.86, topo, 0.1], [o.rTampa * 0.82, topo + pescoco, 0.04], [0, topo + pescoco]]), o.vidro));
-  g.add(malha(torno([[o.rTampa * 0.7, topo + pescoco - 0.05], [o.rTampa * 0.6, topo + pescoco + 0.12, 0.05], [0.2, topo + pescoco + 0.22, 0.08], [0.115, -0.02, 0.03], [0.045, 0], [0.045, -0.2]], 40), o.bico));
-  // rosca do gargalo
-  for (let i = 0; i < 3; i++) {
-    const a = malha(new THREE.TorusGeometry(o.rTampa * 0.85, 0.035, 8, 48), o.vidro);
-    a.rotation.x = Math.PI / 2; a.position.y = topo + 0.14 + i * 0.13; g.add(a);
-  }
-  const lab = faixa(o.r + 0.008, o.altRotulo, o.rotulo);
-  lab.position.y = base + 0.32 + o.altRotulo / 2; g.add(lab);
-
-  const tampa = new THREE.Group();
-  const saia = canelada(o.rTampa, o.rTampa * 0.96, o.hTampa * 0.56, 30, 0.045, o.tampa); saia.position.y = topo + 0.06 + o.hTampa * 0.28;
-  const cone = malha(torno([[o.rTampa * 0.95, topo + 0.06 + o.hTampa * 0.555], [o.rTampa * 0.9, topo + 0.1 + o.hTampa * 0.56, 0.06], [o.rTampa * 0.62, topo + 0.1 + o.hTampa * 0.6, 0.12], [o.rTampa * 0.46, topo + 0.06 + o.hTampa, 0.13], [0, topo + 0.06 + o.hTampa]]), o.tampa);
-  tampa.add(saia, cone); tampa.name = 'tampa'; g.add(tampa);
-  g.userData = { altura: -base, tampa };
-  return g;
-}
-
-export const criarMonomero = (M: Materiais) => frasco(M, {
-  r: 1.12, h: 3.5, vidro: M.ambar, bico: M.liquidoAmbar, tampa: M.azulTampa,
-  rotulo: rotulo('#1c78b4', ['QUICK', 'MONOMER'], '10 mL', (1.12 * Math.PI * 1.5) / 2.35), altRotulo: 2.35, rTampa: 0.86, hTampa: 1.75,
-});
-export const criarPolimero = (M: Materiais) => frasco(M, {
-  r: 0.98, h: 3.2, vidro: M.branco, bico: M.branco, tampa: M.lilas,
-  rotulo: rotulo('#7f5fb0', ['POLYMER', 'Brush-dip'], '3 g', (0.98 * Math.PI * 1.5) / 2.1), altRotulo: 2.1, rTampa: 0.8, hTampa: 1.9,
-});
-export function criarPrimerFrasco(M: Materiais) {
-  const g = frasco(M, {
-    r: 0.82, h: 1.9, vidro: M.marinho, bico: M.branco, tampa: M.azulPrimer,
-    rotulo: rotulo('#1f63b8', ['TEETH', 'PRIMER'], '3 mL', (0.82 * Math.PI * 1.5) / 1.35), altRotulo: 1.35, rTampa: 0.66, hTampa: 1.5,
-  });
-  return g;
 }
 
 /** Aplicador descartável com ponta felpuda. */
@@ -195,6 +156,7 @@ export function criarAplicador(M: Materiais) {
 export function criarAr(M: Materiais) {
   const g = new THREE.Group();
   g.add(tubo([[0, 0, 0], [0.05, 0.5, 0], [0.45, 1.25, 0], [1.4, 2.3, 0], [2.3, 3.2, 0]], (t) => 0.075 + 0.05 * t, M.aco));
+  g.add(malha(torno([[0.03, 0.1], [0.03, -0.02], [0.05, -0.05, 0.01], [0.085, -0.04, 0.015], [0.085, 0.07, 0.01], [0.07, 0.08]], 32), M.aco));
   const corpo = new THREE.Group();
   corpo.add(malha(torno([[0, 0], [0.2, 0, 0.05], [0.27, 0.25, 0.1], [0.4, 0.55, 0.15], [0.42, 1.2, 0.1], [0.3, 1.45, 0.15], [0.33, 3.1, 0.2], [0.24, 3.4, 0.08], [0, 3.4]], 48), M.acoFosco));
   for (const s of [-1, 1]) {
@@ -202,86 +164,6 @@ export function criarAr(M: Materiais) {
     b.rotation.z = -Math.PI / 2; b.position.set(0.36, 0.88 + s * 0.17, 0); corpo.add(b);
   }
   corpo.position.set(2.25, 3.15, 0); corpo.rotation.z = -Math.PI / 4; g.add(corpo);
-  return g;
-}
-
-/** Seringa metálica dosadora com rosca. */
-export function criarCatalisador(M: Materiais) {
-  const g = new THREE.Group();
-  g.add(malha(torno([[0.03, 0], [0.055, 0, 0.01], [0.06, 0.62, 0.02], [0.17, 0.72, 0.04], [0.2, 1.0, 0.04], [0, 1.0]], 32), M.acoFosco));
-  g.add(malha(torno([[0, 0.98], [0.27, 0.98, 0.05], [0.29, 1.25, 0.04], [0.36, 1.32, 0.04], [0.36, 3.95, 0.05], [0.3, 4.0], [0, 4.0]], 56), M.aco));
-  const tex = rotuloTextura(1024, 256, (c) => {
-    c.fillStyle = '#131617'; c.fillRect(0, 0, 1024, 256);
-    c.fillStyle = '#fff'; c.font = `700 118px ${FONTE}`; c.fillText('CATALYST V', 60, 168);
-    c.font = `500 60px ${FONTE}`; c.fillStyle = '#b9c4c2'; c.fillText('0,7 mL', 780, 160);
-  });
-  tex.center.set(0.5, 0.5); tex.rotation = Math.PI / 2;
-  const lab = faixa(0.366, 2.1, tex, Math.PI * 0.78); lab.position.y = 2.62; g.add(lab);
-  const flange = malha(new RoundedBoxGeometry(1.25, 0.13, 0.5, 4, 0.06), M.aco); flange.position.y = 4.02; g.add(flange);
-  // êmbolo roscado com botão recartilhado
-  const emb = new THREE.Group();
-  const nr = 150, gr = new THREE.CylinderGeometry(0.12, 0.12, 2.1, 24, nr, true), p = gr.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    const y = p.getY(i), a = Math.atan2(p.getZ(i), p.getX(i)), k = 1 + 0.16 * Math.sin(y * 48 + a);
-    p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k);
-  }
-  gr.computeVertexNormals();
-  const haste = malha(gr, M.aco); haste.position.y = 5.05; emb.add(haste);
-  const bot = canelada(0.4, 0.4, 0.3, 26, 0.04, M.acoFosco); bot.position.y = 6.2; emb.add(bot);
-  for (const s of [-1, 1]) { const d = malha(new THREE.CircleGeometry(0.385, 40), M.aco); d.rotation.x = -s * Math.PI / 2; d.position.y = 6.2 + s * 0.148; emb.add(d); }
-  g.add(emb);
-  const tampa = malha(torno([[0, -0.08], [0.2, -0.08, 0.04], [0.31, 0.3, 0.06], [0.31, 1.2, 0.04], [0, 1.2]], 32), M.preto); tampa.name = 'tampa'; g.add(tampa);
-  g.userData = { embolo: emb, tampa };
-  return g;
-}
-
-/** Cabo angulado com ponta de pincel descartável, como no kit. */
-export function criarPincel(M: Materiais) {
-  const g = new THREE.Group();
-  const cerdas = malha(torno([[0, 0], [0.035, 0.03, 0.02], [0.085, 0.24, 0.08], [0.1, 0.5, 0.05], [0.085, 0.56], [0, 0.56]], 32), M.cerdas); g.add(cerdas);
-  g.add(malha(torno([[0, 0.5], [0.105, 0.5, 0.02], [0.135, 0.62, 0.03], [0.15, 1.08, 0.03], [0.11, 1.14, 0.02], [0, 1.14]], 32), M.pontaAzul));
-  g.add(tubo([[0, 1.08, 0], [0.02, 1.5, 0], [0.32, 2.05, 0], [1.05, 2.75, 0], [2.0, 3.75, 0]], (t) => 0.095 + 0.06 * t, M.aco));
-  const cabo = new THREE.Group();
-  cabo.add(malha(torno([[0, 0], [0.15, 0, 0.04], [0.21, 0.35, 0.1], [0.21, 3.7, 0.06], [0.17, 3.9, 0.08], [0, 3.92]], 48), M.aco));
-  const rec = canelada(0.235, 0.235, 1.5, 28, 0.03, M.acoFosco); rec.position.y = 1.35; cabo.add(rec);
-  cabo.position.set(1.93, 3.67, 0); cabo.rotation.z = -0.76; g.add(cabo);
-  const perola = malha(new THREE.IcosahedronGeometry(0.2, 5), M.resina.clone());
-  perola.position.y = 0.05; perola.visible = false; g.add(perola);
-  g.userData = { cerdas, perola };
-  return g;
-}
-
-/** Colher dosadora dupla. Origem no centro da concha pequena. */
-export function criarColher(M: Materiais) {
-  const g = new THREE.Group();
-  const concha = (r: number) => malha(torno([[0, -r * 0.8], [r * 0.8, -r * 0.8, r * 0.4], [r, 0, 0.02], [r * 1.12, 0.03, 0.02], [r * 1.1, -0.03], [r * 0.88, -r * 0.92, r * 0.42], [0, -r * 0.92]], 40), M.creme);
-  M.creme.side = THREE.DoubleSide;
-  const a = concha(0.36); g.add(a);
-  const f = new THREE.Shape(); f.moveTo(0.36, -0.14); f.quadraticCurveTo(1.4, -0.2, 2.6, -0.16); f.lineTo(4.4, -0.22); f.lineTo(4.4, 0.22); f.lineTo(2.6, 0.16); f.quadraticCurveTo(1.4, 0.2, 0.36, 0.14);
-  const cabo = malha(new THREE.ExtrudeGeometry(f, { depth: 0.06, bevelEnabled: true, bevelSize: 0.03, bevelThickness: 0.03, bevelSegments: 3 }), M.creme);
-  cabo.rotation.x = Math.PI / 2; cabo.position.y = 0.03; g.add(cabo);
-  const b = concha(0.52); b.position.x = 4.8; g.add(b);
-  const po = malha(monte(0.33, 0.06), M.po); po.position.y = -0.03; po.visible = false; g.add(po);
-  g.userData = { po };
-  return g;
-}
-
-/** Seringa Centrix com ponta agulhada curva. */
-export function criarCentrix(M: Materiais) {
-  const g = new THREE.Group();
-  g.add(tubo([[0, 0, 0], [0, 4.1, 0], [0.05, 4.9, 0], [0.28, 5.5, 0], [0.6, 5.95, 0]], (t) => 0.085 + 0.06 * t, M.plastico));
-  const conteudo = tubo([[0, 0.02, 0], [0, 4.1, 0], [0.05, 4.9, 0], [0.28, 5.5, 0], [0.6, 5.95, 0]], (t) => 0.05 + 0.04 * t, M.resina); conteudo.visible = false; g.add(conteudo);
-  const c = new THREE.Group(); c.position.set(0.55, 5.88, 0); c.rotation.z = -0.72;
-  c.add(malha(torno([[0.1, -0.05], [0.16, 0, 0.03], [0.3, 0.3, 0.1], [0.3, 0.95, 0.03], [0.36, 1.0, 0.03], [0.36, 1.12, 0.03], [0, 1.12]], 40), M.pontaAzul));
-  c.add(malha(torno([[0, 1.05], [0.4, 1.05, 0.06], [0.42, 1.5, 0.06], [0.33, 1.62, 0.08], [0.33, 4.3, 0.06], [0.4, 4.4, 0.04], [0.4, 4.6, 0.05], [0, 4.6]], 56), M.aco));
-  for (const s of [-1, 1]) {
-    const an = malha(new THREE.TorusGeometry(0.42, 0.085, 14, 48), M.aco); an.position.set(s * 0.78, 4.42, 0); c.add(an);
-  }
-  const emb = new THREE.Group();
-  emb.add(malha(new THREE.CylinderGeometry(0.11, 0.11, 2.1, 24), M.aco));
-  const an = malha(new THREE.TorusGeometry(0.44, 0.09, 14, 48), M.aco); an.position.y = 1.48; emb.add(an);
-  emb.position.y = 5.5; c.add(emb); g.add(c);
-  g.userData = { embolo: emb, conteudo };
   return g;
 }
 
@@ -325,7 +207,8 @@ export function monte(r: number, h: number) {
     const a = 1 + i * seg + j, b = 1 + i * seg + ((j + 1) % seg); idx.push(a, b, a + seg, b, b + seg, a + seg);
   }
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.deleteAttribute('uv'); g.deleteAttribute('normal'); g.setIndex(idx); g.computeVertexNormals();
+  const uv: number[] = []; for (let i = 0; i < pos.length; i += 3) uv.push(pos[i] * 0.9, pos[i + 2] * 0.9);
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.deleteAttribute('normal'); g.setIndex(idx); g.computeVertexNormals();
   return g;
 }
 
@@ -339,41 +222,6 @@ export function criarCasulo(M: Materiais) {
   const int: [number, number, number?][] = [];
   for (let i = 0; i <= 14; i++) { const y = CASULO.fundo + (i / 14) * (CASULO.topo - CASULO.fundo); int.push([raioCasulo(y), y]); }
   return malha(torno([[0, CASULO.fundo - 0.02], ...int, [1.1, 0.17, 0.03], [1.3, 0.18, 0.04], [1.32, 0.08, 0.04], [1.14, 0.05, 0.03], [0.5, -1.1, 0.1], [0, -1.12]], 80), M.casulo);
-}
-
-export function criarSuporte(M: Materiais) {
-  const g = new THREE.Group();
-  const W = 7.6, D = 4.7, f = new THREE.Shape(), r = 0.55, x = W / 2, y = D / 2;
-  f.moveTo(-x + r, -y); f.lineTo(x - r, -y); f.quadraticCurveTo(x, -y, x, -y + r); f.lineTo(x - 0.35, y - r); f.quadraticCurveTo(x - 0.35, y, x - 0.35 - r, y);
-  f.lineTo(-x + 0.35 + r, y); f.quadraticCurveTo(-x + 0.35, y, -x + 0.35, y - r); f.lineTo(-x, -y + r); f.quadraticCurveTo(-x, -y, -x + r, -y);
-  const pocos: P2[] = [[-2.05, 0.35], [2.05, 0.35], [0, -0.95]];
-  for (const [px, py] of pocos) { const h = new THREE.Path(); h.absarc(px, py, 1.15, 0, Math.PI * 2, true); f.holes.push(h); }
-  const geo = new THREE.ExtrudeGeometry(f, { depth: 1.25, bevelEnabled: true, bevelThickness: 0.1, bevelSize: 0.1, bevelSegments: 5, curveSegments: 56 });
-  const c = malha(geo, M.suporte); c.rotation.x = -Math.PI / 2; c.position.y = 0.1; g.add(c);
-  const fundo = malha(new THREE.PlaneGeometry(W - 0.8, D - 0.6), M.preto, false); fundo.rotation.x = -Math.PI / 2; fundo.position.y = 0.02; g.add(fundo);
-  g.userData = { topo: 1.45, pocos: pocos.map(([px, py]) => new THREE.Vector3(px, 1.45, -py)) };
-  return g;
-}
-
-export function criarPote(M: Materiais) {
-  const g = new THREE.Group();
-  g.add(malha(torno([[0, 0], [1.35, 0, 0.18], [1.38, 1.15, 0.05], [1.22, 1.22, 0.03], [1.22, 1.5, 0.03], [1.13, 1.5, 0.02], [1.13, 0.2, 0.15], [0, 0.18]], 90), M.menta));
-  const po = malha(monte(1.12, 0.28), M.po); po.position.y = 0.98; g.add(po);
-  const tampa = new THREE.Group();
-  const saia = canelada(1.42, 1.42, 0.78, 60, 0.035, M.menta); saia.position.y = 0.39; tampa.add(saia);
-  tampa.add(malha(torno([[1.4, 0.76], [1.38, 0.84, 0.06], [1.2, 0.86, 0.03], [0, 0.84]], 90), M.menta));
-  const tex = rotuloTextura(768, 768, (c) => {
-    c.fillStyle = '#fbfcfa'; c.beginPath(); c.arc(384, 384, 380, 0, 7); c.fill();
-    c.strokeStyle = '#4fae88'; c.lineWidth = 12; c.beginPath(); c.arc(384, 384, 356, 0, 7); c.stroke();
-    c.textAlign = 'center'; c.fillStyle = '#2f8b67'; c.font = `italic 600 66px ${FONTE}`; c.fillText('Super-Bond', 384, 236);
-    c.fillStyle = '#17211f'; c.font = `700 88px ${FONTE}`; c.fillText('POLYMER', 384, 368);
-    c.fillStyle = '#4fae88'; c.fillRect(174, 410, 420, 70); c.fillStyle = '#fff'; c.font = `600 44px ${FONTE}`; c.fillText('Radiopaque', 384, 460);
-    c.fillStyle = '#5d6a68'; c.font = `500 40px ${FONTE}`; c.fillText('3 g', 384, 556);
-  });
-  const lab = malha(new THREE.CircleGeometry(1.08, 72), fis({ map: tex, roughness: 0.5, transparent: true }), false);
-  lab.rotation.x = -Math.PI / 2; lab.position.y = 0.868; tampa.add(lab);
-  g.add(tampa); g.userData = { tampa, po };
-  return g;
 }
 
 export function criarGaze() {

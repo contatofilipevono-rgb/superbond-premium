@@ -88,7 +88,7 @@ export default function Simulador() {
     const emControle = (e: KeyboardEvent) => (e.target as HTMLElement).closest('button, a, input');
     const baixo = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      const n = Number(e.key);
+      const n = e.key === '0' ? 10 : Number(e.key);
       if (n >= 1 && n <= FERRAMENTAS[tec].length) return b.current?.pegar(FERRAMENTAS[tec][n - 1]);
       if (e.key === 'Escape') return b.current?.largar();
       if (e.code === 'Space' && !emControle(e)) { e.preventDefault(); if (!e.repeat) b.current?.teclaAcao(true); }

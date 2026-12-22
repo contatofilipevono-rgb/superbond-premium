@@ -1,18 +1,20 @@
 import * as THREE from 'three';
 import {
   type Estado, type Ferramenta, type Tecnica, type Zona,
-  JANELA, PEROLAS, PRIMER_S, etapa, gota, guia, inicial, passar, trocarCasulo, usar,
+  JANELA, PEROLAS, PRIMER_S, VIRADA_S, etapa, gota, guia, inicial, passar, trocarCasulo, usar,
 } from './regras';
 import * as K from './modelos';
+import * as P from './kit';
+import { SERINGA, criarSeringa, encherSeringa } from './seringa';
 import { som } from './som';
 
 export const NOMES: Record<Ferramenta, string> = {
-  primer: 'Teeth Primer', ar: 'Jato de ar', polimero: 'Polymer Brush-dip', monomero: 'Quick Monomer', catalisador: 'Catalyst V',
-  pincel: 'Pincel', colher: 'Colher dosadora', centrix: 'Seringa Centrix', pino: 'Pino de fibra', sonda: 'Sonda',
+  primer: 'Teeth Primer', ar: 'Jato de ar', monomero: 'Quick Monomer', catalisador: 'Catalyst V',
+  pincel: 'Pincel', colher: 'Dosador', espatula: 'Espátula de mistura', casulo: 'Casulo do pó', seringa: 'Seringa de inserção', pino: 'Pino de fibra', sonda: 'Sonda',
 };
 export const FERRAMENTAS: Record<Tecnica, Ferramenta[]> = {
-  perola: ['primer', 'ar', 'polimero', 'monomero', 'catalisador', 'pincel'],
-  bulk: ['primer', 'ar', 'monomero', 'catalisador', 'pincel', 'colher', 'centrix', 'pino', 'sonda'],
+  perola: ['primer', 'ar', 'colher', 'monomero', 'catalisador', 'espatula', 'pincel'],
+  bulk: ['primer', 'ar', 'colher', 'monomero', 'catalisador', 'espatula', 'casulo', 'seringa', 'pino', 'sonda'],
 };
 const NOME_ZONA: Record<Zona, string> = { liquido: 'Casulo do líquido', po: 'Casulo do pó', pote: 'Pote de polímero', gaze: 'Gaze', dente: 'Dente' };
 
@@ -29,7 +31,19 @@ const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const Q = (x = 0, y = 0, z = 0) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'YXZ'));
 const amortece = (k: number, dt: number) => 1 - Math.exp(-k * dt);
 const SUPORTE = V(-5.5, 0, 2.0), DENTE = V(6.9, 0, 0.7);
+const POTE_P = V(-2.8, 0, -3.5);
 const COR_FUNDO = '#dfe9e5';
+/** Dose do Catalyst V, em segundos: uma volta para baixo, a gota cai, meia-volta de retorno. */
+const DOSE = { gira: 1.15, cai: 1.25, volta: 1.6, voltou: 2.2, fim: 2.5 };
+/** Avanço da rosca por radiano; é o mesmo passo da hélice modelada em kit.ts. */
+const PASSO = 1 / 62;
+
+/** Borda do casulo por onde o pó escorre, na posição local da peça. */
+const BICO = V(-1.08, 0.17, 0);
+/** Ponto fixo dessa borda acima do casulo do líquido. */
+const BOCA = V(0.3, 1.55, 0);
+/** Parte do pó que já caiu, dado o avanço do gesto de virar. */
+const caiu = (v: number) => THREE.MathUtils.smoothstep(v, 0.24, 0.84);
 
 export class Bancada {
   estado: Estado = inicial('perola');
@@ -47,14 +61,16 @@ export class Bancada {
   private desl = { x: 0, y: 0 };
   private zonas: Record<Zona, THREE.Vector3> = { liquido: V(), po: V(), pote: V(), gaze: V(), dente: V() };
   private liquido!: THREE.Mesh; private uLiq = { uT: { value: 0 }, uImp: { value: 9 }, uPo: { value: 0 }, uMis: { value: 0 }, uGiro: { value: 0 }, uCat: { value: 0 } };
-  private montePo!: THREE.Mesh; private molhado = { value: 0 }; private nivel = 0;
+  private montePo!: THREE.Mesh; private casuloPo = new THREE.Group(); private montinho!: THREE.Mesh; private fio!: THREE.Mesh; private molhado = { value: 0 }; private nivel = 0;
   private gotas: { m: THREE.Mesh; v: number; ate: number }[] = []; private poeira!: THREE.Points; private poeiraD: { v: THREE.Vector3; vida: number }[] = []; private poeiraI = 0;
   private molar?: THREE.Group; private faixa?: K.FaixaTrinca; private deposito?: THREE.Mesh; private espalha = [0, 0, 0];
   private raiz?: THREE.Group; private coluna?: K.ColunaCimento; private colunaM?: THREE.Mesh; private excesso?: THREE.Mesh; private brilhoCanal?: THREE.MeshPhysicalMaterial; private nivelCanal = -1;
   private pote?: THREE.Group; private gaze?: THREE.Group; private carga: Awaited<ReturnType<typeof K.carregarMolar>> | null = null;
   private obs: ResizeObserver; private calmo = matchMedia('(prefers-reduced-motion: reduce)').matches; private fim = false;
   private limpar: (() => void)[] = [];
-  private anguloMistura = 0;
+  /** dose do Catalyst V em andamento; `depois` guarda o que foi pedido enquanto ela roda */
+  private dose: { t: number; caiu: boolean; retorno: boolean; gota: THREE.Mesh; it: Item; depois: Ferramenta | 'largar' | null } | null = null; private anguloRosca = 0;
+  private anguloMistura = 0; private cheia = 0; private abertura = 0;
 
   constructor(private tela: HTMLCanvasElement, private etq: Etiquetas, private avisar: (s: Instantaneo) => void) {
     this.r = new THREE.WebGLRenderer({ canvas: tela, antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -100,12 +116,14 @@ export class Bancada {
 
   private fixos() {
     const M = this.M;
-    const sup = K.criarSuporte(M); sup.position.copy(SUPORTE);
+    const sup = P.criarSuporte(M); sup.position.copy(SUPORTE);
     const ct = K.contato(9.8, 6.8, 0.4, false); ct.position.set(SUPORTE.x, 0.006, SUPORTE.z); this.cena.add(sup, ct, this.grupoTec);
     const pocos = sup.userData.pocos as THREE.Vector3[];
     const pos = pocos.map((p) => p.clone().add(SUPORTE));
     this.zonas.liquido.copy(pos[0]); this.zonas.po.copy(pos[1]);
-    for (const p of pos) { const c = K.criarCasulo(M); c.position.copy(p); this.cena.add(c); }
+    pos.forEach((p, i) => { const c = K.criarCasulo(M); if (i === 1) this.casuloPo.add(c); else { c.position.copy(p); this.cena.add(c); } });
+    // fundo do poço, visível quando o casulo do pó sai do lugar
+    const fundo = new THREE.Mesh(new THREE.CircleGeometry(1.24, 64), M.suporte); fundo.rotation.x = -Math.PI / 2; fundo.position.copy(pos[1]).add(V(0, -1.2, 0)); fundo.receiveShadow = true; this.cena.add(fundo);
 
     const g = K.monte(1, 0);
     const mat = new THREE.MeshPhysicalMaterial({ color: '#ffffff', roughness: 0.05, clearcoat: 1, transparent: true, envMapIntensity: 1.5 });
@@ -129,7 +147,10 @@ export class Bancada {
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=mix(0.05,mix(0.8,0.16,uMis),cob);');
     };
     this.liquido = new THREE.Mesh(g, mat); this.liquido.visible = false; this.liquido.receiveShadow = true; this.cena.add(this.liquido);
-    this.montePo = new THREE.Mesh(K.monte(0.86, 0.42), M.po); this.montePo.position.copy(this.zonas.po).add(V(0, -0.62, 0)); this.montePo.visible = false; this.montePo.receiveShadow = true; this.cena.add(this.montePo);
+    this.montePo = new THREE.Mesh(K.monte(0.86, 0.42), M.po); this.montePo.visible = false; this.montePo.receiveShadow = true; this.casuloPo.add(this.montePo);
+    // pó virado: o fio que escorre da borda e o monte que fica por cima do líquido até a mistura
+    this.montinho = new THREE.Mesh(K.monte(0.86, 0.42), M.po); this.montinho.visible = false; this.montinho.receiveShadow = true;
+    this.fio = K.malha(P.criarFioPo(), M.po); this.fio.visible = false; this.cena.add(this.montinho, this.fio);
 
     const n = 260, pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3).fill(-50), 3));
     this.poeira = new THREE.Points(pg, new THREE.PointsMaterial({ color: '#fffdf6', size: 0.055, transparent: true, opacity: 0.9 }));
@@ -146,9 +167,10 @@ export class Bancada {
   private montar(t: Tecnica) {
     const M = this.M;
     for (const it of this.itens.values()) if (it.tampa?.parent === this.cena) this.cena.remove(it.tampa);
-    this.grupoTec.clear(); this.itens.clear(); this.mao = null; this.espalha = [0, 0, 0]; this.nivelCanal = -1;
+    const cp = this.itens.get('casulo'); if (cp) cp.obj.remove(cp.proxy);
+    this.grupoTec.clear(); this.itens.clear(); this.mao = null; this.espalha = [0, 0, 0]; this.nivelCanal = -1; this.abertura = this.cheia = 0;
     this.molar = this.raiz = undefined; this.pote = this.gaze = undefined; this.deposito = undefined;
-    for (const g of this.gotas) this.cena.remove(g.m); this.gotas = [];
+    for (const g of this.gotas) this.cena.remove(g.m); this.gotas = []; this.dose = null; this.anguloRosca = 0;
     const G = this.grupoTec, sombra = (x: number, z: number, w: number, d: number, f = 0.42, red = true) => { const s = K.contato(w, d, f, red); s.position.x = x; s.position.z = z; G.add(s); };
 
     // frascos ao fundo
@@ -158,12 +180,13 @@ export class Bancada {
         { tampaCasa: V(x, -(-0.95 - 0.55 + 0.06) , z) });
       sombra(x, z, 3.7, 3.7);
     };
-    emPe('monomero', K.criarMonomero(M), -7.3, -2.9, 0.12);
-    if (t === 'perola') emPe('polimero', K.criarPolimero(M), -4.2, -3.5, 0.05);
-    const fp = K.criarPrimerFrasco(M); const fx = t === 'perola' ? 2.0 : 4.3; fp.position.set(fx, fp.userData.altura, -4.3); fp.rotation.y = -0.08; G.add(fp); sombra(fx, -4.3, 2.8, 2.8);
-
+    emPe('monomero', P.criarMonomero(M), -8.4, -2.4, 0.12);
+    const fp = P.criarPrimerFrasco(M); fp.position.set(-6.1, fp.userData.altura, -4.1); fp.rotation.y = 0.1; G.add(fp); sombra(-6.1, -4.1, 3.3, 3.3);
+    const pote = P.criarPote(M); this.pote = pote; pote.position.set(POTE_P.x, 0, POTE_P.z); pote.rotation.y = 0.1; G.add(pote); sombra(POTE_P.x, POTE_P.z, 5.8, 5.8);
+    this.zonas.pote.copy(pote.position).add(V(0, P.POTE.po, 0));
+    this.registrar('colher', P.criarColher(M), V(0.4, 0.62, -4.7), Q(0, -0.04, 0), Q(0, 0.35, 0.42), [V(P.DOSADOR / 2, -0.2, 0), V(P.DOSADOR + 1.6, 1.1, 1.5)], 0.8);
     // bandeja de instrumentos
-    const larg = t === 'perola' ? 4.9 : 5.7, cx = t === 'perola' ? 1.3 : 1.6, bz = 1.55;
+    const larg = 5.7, cx = 1.6, bz = 1.55;
     const band = new THREE.Group();
     const forma = new THREE.Shape(), a = larg / 2, b = 4.75, rr = 0.6;
     forma.moveTo(-a + rr, -b); forma.lineTo(a - rr, -b); forma.quadraticCurveTo(a, -b, a, -b + rr); forma.lineTo(a, b - rr); forma.quadraticCurveTo(a, b, a - rr, b); forma.lineTo(-a + rr, b); forma.quadraticCurveTo(-a, b, -a, b - rr); forma.lineTo(-a, -b + rr); forma.quadraticCurveTo(-a, -b, -a + rr, -b);
@@ -176,15 +199,17 @@ export class Bancada {
       this.registrar(id, o, V(x, alturaB + raio, z), Q(0, curva, 0).multiply(Q(-Math.PI / 2, 0, 0)), Q(-0.12, -0.35, 0), [V(dx * comp / 2, dy * comp / 2, 0), V(larguraP, comp, 0.7)], 0.7);
       const pr = this.itens.get(id)!.proxy; pr.rotation.z = -curva;
     };
-    const n = t === 'perola' ? 4 : 5, passo = (larg - 1.1) / (n - 1), x0 = cx - larg / 2 + 0.45;
+    const passo = (larg - 1.1) / 4, x0 = cx - larg / 2 + 0.45;
     deita('primer', K.criarAplicador(M), x0, frente - 1.1, 0.56, 0.12, 5.4);
     deita('ar', K.criarAr(M), x0 + passo, frente, 0.72, 0.42, 7.2);
-    deita('catalisador', K.criarCatalisador(M), x0 + passo * 2 - 0.05, frente - 0.4, 0, 0.42, 6.4);
-    deita('pincel', K.criarPincel(M), x0 + passo * 3 + 0.05, frente, 0.52, 0.24, 7.6);
+    deita('catalisador', P.criarCatalisador(M), x0 + passo * 2 - 0.05, frente - 0.4, 0, 0.32, 6.7);
+    deita('espatula', P.criarEspatula(M), x0 + passo * 3 - 0.08, frente, 0, 0.13, 8.2); this.itens.get('espatula')!.maoQ = Q(-0.1, -0.35, -0.3);
+    if (t === 'perola') deita('pincel', P.criarPincel(M), x0 + passo * 4 + 0.15, frente, 0.52, 0.24, 8);
     this.itens.get('catalisador')!.tampaCasa = V(x0 + passo * 2 - 0.05, 0.35, frente + 0.3);
     const cat = this.itens.get('catalisador')!; cat.casaQ = Q(0, 0, 0).multiply(Q(-Math.PI / 2, 0, 0)); cat.maoQ = Q(0, 0.15, 0);
 
     if (t === 'perola') {
+      this.casuloPo.position.copy(this.zonas.po); this.casuloPo.quaternion.identity(); this.cena.add(this.casuloPo);
       this.gaze = K.criarGaze(); this.gaze.position.set(-3.5, 0, 7.6); this.gaze.scale.setScalar(1.05); G.add(this.gaze); this.zonas.gaze.copy(this.gaze.position).add(V(0, 0.22, 0));
       const g = new THREE.Group(), e = K.ESCALA_MOLAR; this.molar = g;
       const md = K.materialDente(this.molhado); md.clippingPlanes = [new THREE.Plane(V(0, 1, 0), -1.2)];
@@ -197,12 +222,8 @@ export class Bancada {
       const bloco = new THREE.Mesh(K.torno([[0, 0], [1.95, 0, 0.1], [1.95, 0.62, 0.22], [0, 0.66]], 96), new THREE.MeshPhysicalMaterial({ color: '#cf9a90', roughness: 0.5, clearcoat: 0.35 })); bloco.position.set(DENTE.x, 1.4, DENTE.z); bloco.castShadow = bloco.receiveShadow = true; G.add(bloco);
       g.updateMatrixWorld(true); this.faixa.ponto(0.45, this.zonas.dente); g.localToWorld(this.zonas.dente);
     } else {
-      const pote = K.criarPote(M); this.pote = pote; pote.position.set(-3.6, 0, -3.6); G.add(pote); sombra(-3.6, -3.6, 4.4, 4.4); this.zonas.pote.copy(pote.position).add(V(0, 1.35, 0));
-      const colher = K.criarColher(M);
-      this.registrar('colher', colher, V(-1.5, 0.36, -4.5), Q(0, -0.06, 0), Q(0, 0.35, 0.3), [V(2.3, 0, 0), V(6, 0.9, 1.4)], 0.8);
-      const cz = K.criarCentrix(M); cz.scale.setScalar(0.82);
-      this.registrar('centrix', cz, V(-0.4, 0.36, 7.7), Q(0, 0.38 - Math.PI / 2, 0).multiply(Q(-Math.PI / 2, 0, 0)), Q(-0.1, -1.0, 0), [V(2.3, 5.6, 0), V(2.2, 12.4, 0.9)], 0.9);
-      this.itens.get('centrix')!.proxy.rotation.z = -0.4;
+      this.registrar('casulo', this.casuloPo, this.zonas.po, Q(), Q(0, 0, 0.12), [V(0, -0.2, 0), V(2.7, 1.3, 2.7)], 0.8);
+      this.registrar('seringa', criarSeringa(M), V(-1.9, 0.48, 8.2), Q(0, 0.14 - Math.PI / 2, 0).multiply(Q(-Math.PI / 2, 0, 0)), Q(-0.1, 0.12, -0.24), [V(0, SERINGA.total / 2, 0), V(1.9, SERINGA.total + 0.3, 1.3)], 0.8);
       deita('sonda', K.criarSonda(M), x0 + passo * 4 - 0.1, frente, 0.48, 0.22, 7.2);
 
       const g = K.criarRaiz(M, this.molhado); this.raiz = g; g.scale.setScalar(K.RAIZ.escala); g.position.set(DENTE.x, 6.35, DENTE.z); g.rotation.y = -0.16; G.add(g);
@@ -230,21 +251,23 @@ export class Bancada {
   }
   intro() { this.vista = 'intro'; this.demo = 'nao'; this.largar(); this.notificar(); }
   demonstrar(modo: 'nao' | 'etapa' | 'tudo') { this.demo = modo; this.demoEtapa = etapa(this.estado); this.demoEspera = 0.15; this.pressionado = false; this.consumido = false; this.arrasto = null; if (modo === 'nao') this.largar(); this.notificar(); }
-  trocar() { this.estado = trocarCasulo(this.estado); this.erro = null; this.largar(); this.uLiq.uGiro.value = 0; som.pousar(); this.notificar(); }
+  trocar() { this.encerrarDose(); this.estado = trocarCasulo(this.estado); this.erro = null; this.largar(); this.uLiq.uGiro.value = 0; som.pousar(); this.notificar(); }
   pegar(id: Ferramenta) {
-    const it = this.itens.get(id); if (!it || this.mao === it) return;
+    const it = this.itens.get(id); if (!it) return;
+    if (this.dose) { this.dose.depois = it === this.mao ? null : id; return; }
+    if (this.mao === it) return;
     this.mao = it; this.consumido = false; this.toque = 0; this.pressionado = false; this.zona = null; this.naZona = 0; som.pegar(); this.notificar();
   }
-  largar() { if (!this.mao) return; this.mao = null; this.zona = null; this.pressionado = false; this.toque = 0; som.pousar(); this.notificar(); }
+  largar() { if (!this.mao) return; if (this.dose) { this.dose.depois = 'largar'; return; } this.mao = null; this.zona = null; this.pressionado = false; this.toque = 0; som.pousar(); this.notificar(); }
   /** Teclado: leva a ferramenta em mãos ao alvo indicado e executa enquanto pressionado. */
   teclaAcao(baixo: boolean) {
     if (this.demo !== 'nao') return;
-    if (baixo && !this.pressionado) { const g = guia(this.estado); if (!g) return; if (!this.mao) this.pegar(g.ferramenta); this.zona = this.zonaPadrao(); this.temPonteiro = false; this.pressionado = true; this.toque = 0; this.agiu = false; this.consumido = false; this.gotaEm = 0.35; }
+    if (baixo && !this.pressionado && !this.dose) { const g = guia(this.estado); if (!g) return; if (!this.mao) this.pegar(g.ferramenta); this.zona = this.zonaPadrao(); this.temPonteiro = false; this.pressionado = true; this.toque = 0; this.agiu = false; this.consumido = false; this.gotaEm = 0.35; }
     else if (!baixo) this.soltarBotao();
   }
   private zonaPadrao(): Zona {
     const g = guia(this.estado); if (g && this.mao?.id === g.ferramenta) return g.zona;
-    return this.mao && ['primer', 'ar', 'centrix', 'pino', 'sonda'].includes(this.mao.id) ? 'dente' : 'liquido';
+    return this.mao && ['primer', 'ar', 'seringa', 'pino', 'sonda'].includes(this.mao.id) ? 'dente' : 'liquido';
   }
   girar(az: number, zoom: number) { this.orbita.az = THREE.MathUtils.clamp(this.orbita.az + az, -0.9, 0.9); this.orbita.zoom = THREE.MathUtils.clamp(this.orbita.zoom * zoom, 0.6, 1.35); }
   private notificar() { this.sujo = false; this.avisoEm = 0; this.avisar({ estado: this.estado, mao: this.mao?.id ?? null, demo: this.demo, erro: this.erro }); }
@@ -256,7 +279,7 @@ export class Bancada {
     const ler = (e: PointerEvent) => { const b = t.getBoundingClientRect(); this.ponteiro.set(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1); this.temPonteiro = true; };
     on('pointerdown', (e) => {
       if (this.vista === 'intro' || this.demo !== 'nao' || !e.isPrimary) return;
-      ler(e); t.setPointerCapture(e.pointerId);
+      ler(e); if (this.dose) return; t.setPointerCapture(e.pointerId);
       const base = { x: e.clientX, y: e.clientY, t: performance.now(), moveu: false };
       if (e.button === 0) {
         if (this.mao) { this.acharZona(); if (this.zona) { this.pressionado = true; this.toque = 0; this.agiu = false; this.consumido = false; this.gotaEm = 0.35; this.arrasto = null; return; } }
@@ -282,20 +305,20 @@ export class Bancada {
     on('wheel', (e) => { if (this.vista === 'intro') return; e.preventDefault(); this.orbita.zoom = THREE.MathUtils.clamp(this.orbita.zoom * Math.exp(e.deltaY * 0.0008), 0.6, 1.35); }, { passive: false });
     on('contextmenu', (e) => e.preventDefault());
   }
-  private soltarBotao() { if (this.pressionado && !this.agiu && !this.consumido && this.mao && this.zona) this.toque = 0.45; else { this.pressionado = false; this.toque = 0; } }
+  private soltarBotao() { if (this.pressionado && !this.agiu && !this.consumido && this.mao && this.zona) this.toque = this.mao.id === 'casulo' ? VIRADA_S + 0.3 : this.mao.id === 'colher' ? 1 : 0.45; else { this.pressionado = false; this.toque = 0; } }
   private atingido(): Ferramenta | null {
     this.raio.setFromCamera(this.ponteiro, this.cam);
     const alvos = [...this.itens.values()].filter((i) => i !== this.mao && !(i.id === 'pino' && this.estado.pino >= 1)).map((i) => i.proxy);
     return (this.raio.intersectObjects(alvos, false)[0]?.object.userData.id as Ferramenta) ?? null;
   }
-  private zonasAtivas(): Zona[] { return this.estado.tecnica === 'perola' ? ['liquido', 'po', 'gaze', 'dente'] : ['liquido', 'pote', 'dente']; }
+  private zonasAtivas(): Zona[] { return this.estado.tecnica === 'perola' ? ['liquido', 'po', 'pote', 'gaze', 'dente'] : this.mao?.id === 'casulo' ? ['liquido', 'pote', 'dente'] : ['liquido', 'po', 'pote', 'dente']; }
   private acharZona() {
-    if (!this.temPonteiro) return;
+    if (!this.temPonteiro || this.dose) return;
     const w = this.tela.clientWidth, h = this.tela.clientHeight, v = V(); let melhor: Zona | null = null, md = 1;
     for (const z of this.zonasAtivas()) {
       const p = this.zonas[z]; v.copy(p).project(this.cam);
       const dist = this.cam.position.distanceTo(p), px = (h / 2) / Math.tan(THREE.MathUtils.degToRad(this.cam.fov / 2)) / dist;
-      const rw = { liquido: 1.5, po: 1.5, pote: 1.8, gaze: 1.6, dente: 2.6 }[z] * px;
+      const rw = { liquido: 1.5, po: 1.5, pote: 2.3, gaze: 1.6, dente: 2.6 }[z] * px;
       // tolerância extra para cima: a mão se aproxima por cima do casulo
       const dx = ((v.x - this.ponteiro.x) * w) / 2, dy = ((v.y - this.ponteiro.y) * h) / 2;
       const d = Math.hypot(dx, dy < 0 ? dy * 0.62 : dy) / (Math.max(rw, 34) * (z === this.zona ? 1.35 : 1));
@@ -331,7 +354,8 @@ export class Bancada {
   private passo(dt: number) {
     this.tempo += dt; const antes = etapa(this.estado);
     if (this.vista !== 'intro') {
-      if (this.demo !== 'nao') this.piloto(dt);
+      if (this.dose) this.dosar(dt);
+      else if (this.demo !== 'nao') this.piloto(dt);
       else if (this.mao && !this.pressionado) this.acharZona();
       const p = passar(this.estado, dt);
       if (p.erro) this.falhou(p.erro);
@@ -369,17 +393,18 @@ export class Bancada {
 
   private trabalhar(dt: number) {
     som.fundo(null);
-    const m = this.mao, z = this.zona; if (!m || !z) return;
+    const m = this.mao, z = this.zona; if (!m || !z || this.dose) return;
     this.naZona += dt;
     const arrastando = this.arrasto?.tipo === 'ferramenta' && this.naZona > 0.3;
     if (!(this.pressionado || arrastando) || this.consumido) return;
-    if (m.obj.position.distanceTo(this.pontoAlvo(m, z, true)) > 1.1) return; // espera a mão chegar
+    if (m.obj.position.distanceTo(this.pontoAlvo(m, z, true)) > 1.1 || (z === 'pote' && this.abertura < 1)) return; // espera a mão chegar e a tampa abrir
     if (m.id === 'monomero' || m.id === 'catalisador') {
       this.gotaEm -= dt; if (this.gotaEm > 0) return;
       this.gotaEm = this.demo !== 'nao' ? 0.62 : 0.85;
       this.agiu = true; if (this.toque) { this.toque = 0; this.pressionado = false; }
       const r = gota(this.estado, m.id, z);
-      if (r.estado.monomero + r.estado.catalisador > this.estado.monomero + this.estado.catalisador) this.soltarGota(m);
+      if (r.estado.catalisador > this.estado.catalisador) { this.girarRosca(m); return; }
+      if (r.estado.monomero > this.estado.monomero) this.soltarGota(m, this.fazerGota(m.id));
       this.estado = r.estado; this.sujo = true;
       if (r.erro) this.falhou(r.erro); else if (this.demo !== 'nao' && r.completou) { this.consumido = true; this.demoEspera = 0.7; }
       return;
@@ -389,9 +414,9 @@ export class Bancada {
     if (r.erro) return this.falhou(r.erro);
     if (r.ativo) {
       if (m.id === 'ar') { som.fundo('ar'); if (Math.random() < 0.7) this.particula(m.obj.position, V((Math.random() - 0.5) * 2, -5, (Math.random() - 0.5) * 2 - 1.5), 0.16, 0.05); }
-      else if (m.id === 'polimero') { som.fundo('mexer'); for (let i = 0; i < 5; i++) this.particula(m.obj.position, V((Math.random() - 0.5) * 0.7, -1.5, (Math.random() - 0.5) * 0.7), 0.42, 0.05); }
-      else if (m.id === 'colher' && z === 'liquido') { for (let i = 0; i < 4; i++) this.particula(m.obj.position, V((Math.random() - 0.5) * 0.8, -0.6, (Math.random() - 0.5) * 0.8), 0.35, 0.2); }
-      else if (m.id === 'pincel' || m.id === 'primer') { som.fundo('mexer'); if (z === 'liquido') { this.uLiq.uGiro.value += dt * 5; } }
+      else if (m.id === 'colher' && z !== 'pote') { for (let i = 0; i < 4; i++) this.particula(m.obj.position, V((Math.random() - 0.5) * 0.8, -0.6, (Math.random() - 0.5) * 0.8), 0.35, 0.2); }
+      else if (m.id === 'casulo') { const v = this.estado.virado; if (v > 0.24 && v < 0.84) { som.fundo('mexer'); const p = this.zonas.liquido.clone().add(BOCA); for (let i = 0; i < 3; i++) this.particula(p, V((Math.random() - 0.5) * 0.7, -1.2, (Math.random() - 0.5) * 0.7), 0.34, 0.13); } }
+      else if (m.id === 'pincel' || m.id === 'espatula' || m.id === 'primer') { som.fundo('mexer'); if (z === 'liquido') { this.uLiq.uGiro.value += dt * 5; } }
       else if (m.id === 'sonda' && Math.random() < 0.3) this.particula(m.obj.position, V((Math.random() - 0.5) * 3, 1, Math.random() * 2), 0.8, 0.05);
     }
     if (r.completou) { this.consumido = true; this.pressionado = this.demo === 'nao' && this.pressionado && !this.toque; this.toque = 0; this.sujo = true; if (this.demo !== 'nao') this.demoEspera = 0.35; }
@@ -402,19 +427,24 @@ export class Bancada {
   /** Onde a ponta da ferramenta deve estar sobre cada zona. */
   private pontoAlvo(it: Item, z: Zona, agindo: boolean): THREE.Vector3 {
     const s = this.estado, p = this.zonas[z].clone(), t = this.tempo, id = it.id;
+    if (id === 'casulo' && z !== 'dente') return z === 'liquido' ? p.add(BOCA).sub(BICO.clone().applyQuaternion(this.giroCasulo())) : p.add(V(0, 2.4, 0));
     if (z === 'liquido' || z === 'po') {
-      if (id === 'monomero' || id === 'catalisador' || id === 'polimero') return p.add(V(0, 0.95, 0));
-      if (id === 'colher') return p.add(V(0, 0.75, 0));
+      if (id === 'monomero' || id === 'catalisador') return p.add(V(0, 0.95, 0));
+      if (id === 'colher') return p.add(V(-0.1, 1.0, 0));
       const fundo = z === 'liquido' ? K.CASULO.fundo + 0.06 : -0.26 + 0.1;
       if (!agindo) return p.add(V(0.1, 0.9, 0));
       if (z === 'po') { return p.add(V(Math.cos(t * 5) * 0.1, fundo, Math.sin(t * 5) * 0.1)); }
-      if (id === 'pincel') {
+      if (id === 'pincel' || id === 'espatula') {
         const mexe = etapa(s) === 'ativar' || etapa(s) === 'misturar'; this.anguloMistura += 0.09;
-        const r = mexe ? 0.36 : 0.06; return p.add(V(Math.cos(this.anguloMistura) * r, fundo + 0.05, Math.sin(this.anguloMistura) * r));
+        const r = mexe ? 0.34 : 0.06; return p.add(V(Math.cos(this.anguloMistura) * r, fundo + 0.05, Math.sin(this.anguloMistura) * r));
       }
       return p.add(V(0, fundo, 0));
     }
-    if (z === 'pote') return id === 'colher' ? p.add(V(Math.sin(t * 2) * 0.1, agindo ? 0.05 : 0.7, 0)) : p.add(V(0, 0.8, 0));
+    if (z === 'pote') {
+      // entra no pó de lado, raspa e sobe cheio
+      if (id !== 'colher') return p.add(V(0, 1.1, 0)); if (!agindo || s.colherCheia) return p.add(V(0.25, 0.95, 0));
+      return p.add(V(THREE.MathUtils.lerp(0.5, -0.45, s.gesto), 0.12 - 0.22 * Math.sin(Math.PI * Math.min(1, s.gesto * 1.15)), 0.1));
+    }
     if (z === 'gaze') return p.add(agindo ? V(Math.sin(t * 9) * 0.45, 0.02, Math.cos(t * 4.5) * 0.12) : V(0, 0.6, 0));
 
     // dente
@@ -423,14 +453,14 @@ export class Bancada {
       if (id === 'pincel' && etapa(s) === 'perolas') { u = CENTROS[Math.min(PEROLAS - 1, s.perolas)]; fora = agindo ? 0.35 : 1.6; }
       if (!agindo) u = id === 'pincel' && etapa(s) === 'perolas' ? u : 0.45;
       if (id === 'ar') { fora = 3.4; u = 0.5 - 0.3 * Math.cos(t * 1.3); }
-      if (id === 'monomero' || id === 'catalisador' || id === 'polimero' || id === 'colher') { u = 0.25; fora = 4; }
+      if (id === 'monomero' || id === 'catalisador' || id === 'colher') { u = 0.25; fora = 4; }
       this.faixa.ponto(u, q, nor); q.addScaledVector(nor, fora); return this.molar.localToWorld(q);
     }
     if (this.raiz) {
       const R = K.RAIZ, y = V(); let h = R.topo + 1.6;
       if (agindo) {
         if (id === 'primer') h = THREE.MathUtils.lerp(R.fundoPreparo + 0.5, R.topo - 0.5, 0.5 + 0.5 * Math.cos(t * 1.6));
-        else if (id === 'centrix' && s.centrix >= 1) h = THREE.MathUtils.lerp(R.fundoPreparo + 0.35, R.topo - 0.4, Math.max(0, s.canal * 0.9 - 0.04));
+        else if (id === 'seringa' && s.seringa >= 1) h = THREE.MathUtils.lerp(R.fundoPreparo + 0.35, R.topo - 0.4, Math.max(0, s.canal * 0.9 - 0.04));
         else if (id === 'pino' && s.canal >= 1) h = THREE.MathUtils.lerp(R.topo + 1.6, R.fundoPreparo + 0.15, THREE.MathUtils.smoothstep(s.pino, 0, 1));
         else if (id === 'ar') h = R.topo + 1.4;
       }
@@ -440,6 +470,12 @@ export class Bancada {
       return this.raiz.localToWorld(y);
     }
     return p;
+  }
+
+  /** O casulo gira em torno da borda: o bico fica parado sobre o líquido. */
+  private giroCasulo() {
+    const v = this.estado.virado, ss = THREE.MathUtils.smoothstep;
+    return Q(0, 0, 0.3 + 1.95 * ss(v, 0, 0.42) + (v < 1 ? 0.07 * Math.sin(v * 60) * ss(v, 0.5, 0.62) * (1 - ss(v, 0.86, 0.97)) : 0));
   }
 
   private mover(dt: number) {
@@ -452,8 +488,10 @@ export class Bancada {
         if (this.zona) {
           alvo = this.pontoAlvo(it, this.zona, agindo(it) && !this.estado.perdido);
           if (this.zona === 'dente' && ['primer', 'pincel', 'ar', 'sonda'].includes(it.id)) q = this.estado.tecnica === 'perola' ? Q(0.12, -1.0, -0.12) : Q(0.06, -1.15, -0.1);
-          if (it.id === 'monomero' || it.id === 'polimero') q = Q(0, 0.5, agindo(it) ? Math.PI : Math.PI - 0.35);
-          if (it.id === 'colher' && this.zona === 'liquido' && agindo(it)) q = Q(1.9 * THREE.MathUtils.smoothstep(this.estado.po, 0, 0.35), 0.35, 0.34);
+          if (this.zona === 'dente' && it.id === 'seringa') q = Q(0.03, 0.12, 0);
+          if (it.id === 'casulo' && this.zona === 'liquido') q = this.giroCasulo();
+          if (it.id === 'monomero') q = Q(0, 0.5, agindo(it) ? Math.PI : Math.PI - 0.35);
+          if (it.id === 'colher' && this.zona !== 'pote' && agindo(it)) q = Q(1.9 * THREE.MathUtils.smoothstep(this.estado.po, 0, 0.35), 0.35, 0.42);
           if (agindo(it) && (this.zona === 'liquido' || this.zona === 'dente') && it.id === 'pino') k = 20;
         } else if (this.temPonteiro && this.demo === 'nao') {
           this.raio.setFromCamera(this.ponteiro, this.cam); const P = V();
@@ -478,10 +516,43 @@ export class Bancada {
     }
   }
 
-  private soltarGota(it: Item) {
-    const g = new THREE.Mesh(K.torno([[0, -0.1], [0.075, -0.075, 0.03], [0.1, 0, 0.08], [0.05, 0.12, 0.05], [0, 0.22]], 20), it.id === 'monomero' ? this.M.gota : new THREE.MeshPhysicalMaterial({ color: '#f1dc9a', roughness: 0.05, clearcoat: 1 }));
-    g.position.copy(it.obj.position).add(V(0, -0.12, 0)); this.cena.add(g); this.gotas.push({ m: g, v: 0, ate: this.zonas.liquido.y + this.alturaLiquido() });
-    const e = it.obj.userData.embolo as THREE.Object3D | undefined; if (e) e.userData.giro = (e.userData.giro ?? 0) + Math.PI;
+  /** A dose só entra na conta quando a gota se solta. */
+  private girarRosca(it: Item) {
+    const gota = this.fazerGota('catalisador'); gota.scale.setScalar(0.01); it.obj.add(gota);
+    // consumido: segurar o botão não emenda uma segunda gota
+    this.consumido = true; this.dose = { t: 0, caiu: false, retorno: false, gota, it, depois: null }; som.rosca(9, DOSE.gira);
+  }
+  private dosar(dt: number) {
+    const d = this.dose!, ss = THREE.MathUtils.smoothstep; d.t += dt;
+    const ang = this.anguloRosca - 2 * Math.PI * ss(d.t, 0, DOSE.gira) + Math.PI * ss(d.t, DOSE.volta, DOSE.voltou);
+    const { embolo, seta } = d.it.obj.userData as { embolo: THREE.Object3D; seta: THREE.Object3D };
+    embolo.rotation.y = ang; embolo.position.y = ang * PASSO;
+    // visto de cima: horário na ida, anti-horário na volta
+    const volta = d.t > (DOSE.cai + DOSE.volta) / 2, ve = volta ? ss(d.t, DOSE.volta - 0.12, DOSE.volta) * (1 - ss(d.t, DOSE.voltou, DOSE.voltou + 0.15)) : ss(d.t, 0, 0.15) * (1 - ss(d.t, DOSE.gira - 0.05, DOSE.gira + 0.1));
+    seta.visible = ve > 0.01; seta.rotation.y = ang + (volta ? 2.2 : 0.6); seta.scale.z = volta ? -1 : 1; ((seta.children[0] as THREE.Mesh).material as THREE.Material).opacity = ve;
+    if (volta && !d.retorno) { d.retorno = true; som.rosca(5, DOSE.voltou - DOSE.volta + 0.15); }
+    if (!d.caiu) {
+      const k = Math.max(0.01, ss(d.t, 0.3, DOSE.cai)); d.gota.scale.set(k, k * (1 + 0.25 * k), k); d.gota.position.y = -0.12 * k;
+      if (d.t >= DOSE.cai) {
+        d.caiu = true; const r = gota(this.estado, 'catalisador', 'liquido'); d.it.obj.remove(d.gota);
+        if (r.estado.catalisador > this.estado.catalisador) this.soltarGota(d.it, d.gota); else d.gota.geometry.dispose();
+        this.estado = r.estado; this.sujo = true; if (r.erro) { this.consumido = false; this.falhou(r.erro); }
+      }
+    }
+    if (d.t < DOSE.fim) return;
+    this.anguloRosca -= Math.PI; this.dose = null; this.demoEspera = 0.2;
+    if (d.depois === 'largar') this.largar(); else if (d.depois) this.pegar(d.depois);
+  }
+  private encerrarDose() {
+    const d = this.dose; if (!d) return; this.dose = null; d.it.obj.remove(d.gota); d.it.obj.userData.seta.visible = false;
+    this.anguloRosca = (d.it.obj.userData.embolo as THREE.Object3D).rotation.y;
+  }
+
+  private fazerGota(id: Ferramenta) {
+    return new THREE.Mesh(K.torno([[0, -0.1], [0.075, -0.075, 0.03], [0.1, 0, 0.08], [0.05, 0.12, 0.05], [0, 0.22]], 20), id === 'monomero' ? this.M.gota : new THREE.MeshPhysicalMaterial({ color: '#f1dc9a', roughness: 0.05, clearcoat: 1 }));
+  }
+  private soltarGota(it: Item, g: THREE.Mesh) {
+    g.scale.setScalar(1); g.position.copy(it.obj.position).add(V(0, -0.12, 0)); this.cena.add(g); this.gotas.push({ m: g, v: 0, ate: this.zonas.liquido.y + this.alturaLiquido() });
   }
   private alturaLiquido() { return K.CASULO.fundo + Math.max(0.02, this.nivel); }
 
@@ -501,14 +572,18 @@ export class Bancada {
     pa.needsUpdate = true;
 
     // casulo do líquido
-    const bulkPo = s.tecnica === 'bulk' ? s.po : 0;
-    const alvoN = (s.monomero + s.catalisador - this.gotas.length) * 0.082 + bulkPo * 0.16 - s.centrix * 0.42;
+    const bulkPo = caiu(s.virado);
+    const alvoN = (s.monomero + s.catalisador - this.gotas.length) * 0.082 + bulkPo * 0.16 - s.seringa * 0.42;
     this.nivel += (Math.max(0, alvoN) - this.nivel) * amortece(7, dt);
     this.liquido.visible = this.nivel > 0.02;
     if (this.liquido.visible) { const y = this.alturaLiquido(), r = K.raioCasulo(y) * 0.99; this.liquido.position.set(this.zonas.liquido.x, this.zonas.liquido.y + y, this.zonas.liquido.z); this.liquido.scale.set(r, 1, r); }
     u.uPo.value += (bulkPo - u.uPo.value) * amortece(6, dt); u.uMis.value = s.mistura; u.uCat.value += ((s.catalisador ? 0.35 + 0.65 * s.ativacao : 0) - u.uCat.value) * amortece(3, dt);
 
-    if (s.tecnica === 'perola') { const k = s.po; this.montePo.visible = k > 0.01; this.montePo.scale.set(0.35 + 0.65 * Math.sqrt(k), 0.15 + 0.85 * k, 0.35 + 0.65 * Math.sqrt(k)); this.montePo.position.y = this.zonas.po.y - 0.82 + 0.24 * k; } else this.montePo.visible = false;
+    { const k = s.po * (1 - bulkPo); this.montePo.visible = k > 0.01; const y = -0.82 + 0.24 * k, r = K.raioCasulo(y) * 0.97 / 0.86 * (0.55 + 0.45 * Math.sqrt(k)); this.montePo.scale.set(r, 0.15 + 0.85 * k, r); this.montePo.position.y = y; }
+    const mm = bulkPo * (1 - THREE.MathUtils.smoothstep(s.mistura, 0, 0.4)); this.montinho.visible = mm > 0.02 && this.liquido.visible;
+    if (this.montinho.visible) { const y = this.alturaLiquido(), r = K.raioCasulo(y) * (0.45 + 0.5 * Math.sqrt(mm)) / 0.86; this.montinho.position.copy(this.zonas.liquido).add(V(0, y - 0.03, 0)); this.montinho.scale.set(r, 0.95 * mm, r); }
+    const jorro = THREE.MathUtils.smoothstep(s.virado, 0.24, 0.32) * (1 - THREE.MathUtils.smoothstep(s.virado, 0.76, 0.86)); this.fio.visible = jorro > 0.02;
+    if (this.fio.visible) { const alto = BOCA.y - this.alturaLiquido() - 0.1; this.fio.position.copy(this.zonas.liquido).add(BOCA); this.fio.rotation.y = this.tempo * 7; this.fio.scale.set(jorro, alto, jorro); }
 
     // superfície molhada: sobe com o primer, some com o ar, volta com o líquido ativado
     const alvoM = etapa(s) === 'primer' ? (s.primer / PRIMER_S) * 0.95 : etapa(s) === 'secar' ? 0.95 * (1 - s.seco) : s.tecnica === 'perola' ? s.molhado * 0.9 : 0.12;
@@ -523,18 +598,19 @@ export class Bancada {
       (pin.cerdas.scale as THREE.Vector3).setScalar(1);
     }
     const col = this.itens.get('colher')?.obj.userData; if (col) { const k = s.colherCheia ? 1 - s.po : this.zona === 'pote' ? s.gesto : 0; col.po.visible = k > 0.05; col.po.scale.set(1, Math.max(0.05, k), 1); }
-    const cat = this.itens.get('catalisador')?.obj.userData.embolo as THREE.Object3D | undefined;
-    if (cat) { const g = cat.userData.giro ?? 0; cat.rotation.y += (g - cat.rotation.y) * amortece(7, dt); cat.position.y = -0.03 * cat.rotation.y / Math.PI; }
-    const cz = this.itens.get('centrix')?.obj.userData; if (cz) { cz.embolo.position.y += (5.5 - 0.95 * s.canal - (1 - s.centrix) * 0.25 - cz.embolo.position.y) * amortece(8, dt); cz.conteudo.visible = s.centrix > 0.3; }
+    const sg = this.itens.get('seringa')?.obj.userData; if (sg) { this.cheia += (s.seringa * (1 - 0.96 * s.canal) - this.cheia) * amortece(10, dt); encherSeringa(sg as Parameters<typeof encherSeringa>[0], this.cheia); }
 
     // gaze e pote
     if (this.gaze) this.gaze.userData.mancha.material.opacity = Math.min(0.75, Math.max(0, s.perolas - (s.pincel === 'sujo' ? 1 - s.gesto : 0)) * 0.35);
     if (this.pote) {
-      const abre = this.mao?.id === 'colher' || (etapa(s) === 'colher' && this.demo !== 'nao'), t = this.pote.userData.tampa as THREE.Object3D;
-      const k = t.userData.k = THREE.MathUtils.clamp((t.userData.k ?? 0) + (abre ? dt : -dt) * 2, 0, 1), e = THREE.MathUtils.smoothstep(k, 0, 1);
-      t.position.set(3.1 * e, 0.98 * (1 - e) + Math.sin(e * Math.PI) * 1.3, -0.3 * e); t.rotation.z = -Math.sin(e * Math.PI) * 0.35;
+      const d = this.pote.userData, e0 = etapa(s), abre = this.mao?.id === 'colher' || (e0 === 'po' && this.demo !== 'nao'), t = d.tampa as THREE.Object3D;
+      const k = this.abertura = THREE.MathUtils.clamp(this.abertura + (abre ? dt : -dt) * 0.95, 0, 1);
+      // desenrosca subindo pelo passo da rosca, depois sai em arco e pousa atrás do pote
+      const gira = THREE.MathUtils.smoothstep(k, 0, 0.5), sai = THREE.MathUtils.smoothstep(k, 0.45, 1), base = P.POTE.corpo + 0.03;
+      t.rotation.y = gira * Math.PI * 4; t.position.set(2.3 * sai, (base + gira * 0.36) * (1 - sai) + 0.02 * sai + Math.sin(sai * Math.PI) * 1.7, -4.1 * sai);
+      const mexido = s.colherCheia || s.po > 0 || (this.zona === 'pote' && s.gesto > 0.55), g = mexido ? d.usado : d.cheio; if (d.po.geometry !== g) d.po.geometry = g;
     }
-
+    const mist = this.itens.get('espatula')?.obj.userData; if (mist) mist.cimento.visible = s.mistura > 0.15;
     // pérolas espalhando sobre a trinca
     if (this.faixa && this.deposito && s.tecnica === 'perola') {
       let muda = false;
@@ -564,11 +640,16 @@ export class Bancada {
     const larga = this.tela.clientWidth >= 900, bulk = this.estado.tecnica === 'bulk';
     // na abertura, o kit ocupa só o espaço livre à direita do texto (430 px mais margens)
     const livre = 0.95 - 460 / Math.max(900, this.tela.clientWidth);
-    if (this.vista === 'intro') return larga ? { p: V(-8, 9.5, 27), a: V(0.2, 1.6, 0.6), larg: Math.max(32, 20.5 / livre), dx: Math.max(0.165, 0.48 - livre / 2), dy: -0.02 } : { p: V(-7, 13, 25), a: V(0.2, 1, 1), larg: 19, dx: 0, dy: 0.17 };
+    if (this.vista === 'intro') return larga ? { p: V(-8, 9.5, 27), a: V(0.2, 1.6, 0.6), larg: Math.max(32, 20.5 / livre), dx: Math.max(0.165, 0.48 - livre / 2), dy: -0.02 } : { p: V(-7.6, 13, 25), a: V(-0.3, 1, 1), larg: 22.5, dx: 0, dy: 0.17 };
     const g = guia(this.estado); let v: Vista = 'bancada';
     if (this.mao && g && (this.mao.id === g.ferramenta)) v = g.zona === 'dente' ? 'dente' : 'casulo';
     if (etapa(this.estado) === 'fim' || (etapa(this.estado) === 'excesso' && !this.mao)) v = 'dente';
     if (this.vistaFixa) v = this.vistaFixa;
+    // a rosca fica no alto da seringa: enquadra a peça inteira até o fim da dose
+    if (this.dose || (v === 'casulo' && this.mao?.id === 'catalisador')) return { p: V(-4.6, 9.4, 14.2), a: V(-6.9, 5.3, 1.5), larg: larga ? 14.5 : 7.4, dx: larga ? 0.1 : 0, dy: larga ? 0 : 0.12 };
+    // a seringa é alta: o enquadramento abre para mostrar o êmbolo subindo e descendo
+    if (this.mao?.id === 'seringa' && v === 'casulo') return { p: V(-4.4, 11.4, 19.5), a: V(-5.0, 6.4, 1.3), larg: larga ? 23 : 12.6, dx: larga ? 0.1 : 0, dy: larga ? 0 : 0.145 };
+    if (this.mao?.id === 'seringa' && v === 'dente') return { p: V(8.4, 10.6, 22.5), a: V(6.9, 7.0, 0.7), larg: larga ? 21 : 11, dx: larga ? 0.08 : 0, dy: larga ? 0.02 : 0.12 };
     if (v === 'casulo') return { p: V(-3.6, 11.6, 14.6), a: V(-5.2, 2.7, 1.3), larg: larga ? 20 : 10.5, dx: larga ? 0.1 : 0, dy: larga ? 0 : 0.08 };
     if (v === 'dente') return bulk
       ? { p: V(8.2, 8.6, 18.5), a: V(6.9, 4.9, 0.7), larg: larga ? 17 : 9, dx: larga ? 0.08 : 0, dy: larga ? 0.02 : 0.1 }
@@ -601,14 +682,14 @@ export class Bancada {
     };
     const id = !this.mao ? (this.sobre ?? (this.estado.perdido ? null : g?.ferramenta) ?? null) : null, it = id && this.vista !== 'intro' && etapa(this.estado) !== 'fim' ? this.itens.get(id) : null;
     let pt: THREE.Vector3 | null = null;
-    if (it) { pt = it.proxy.getWorldPosition(V()); pt.y += ['monomero', 'polimero'].includes(it.id) ? 3.3 : 0.45; }
+    if (it) { pt = it.proxy.getWorldPosition(V()); pt.y += it.id === 'monomero' ? 3.3 : 0.45; }
     por(this.etq.ferramenta, pt, it ? NOMES[it.id] : '', !!it && it.id === g?.ferramenta);
     // alvo: onde levar, ou contagem de gotas
     let z: Zona | null = this.zona ?? (this.mao && g?.ferramenta === this.mao.id ? g.zona : null); if (!this.mao || etapa(this.estado) === 'fim') z = null;
     let txt = z ? NOME_ZONA[z] : '';
     if (z === 'liquido' && this.estado.monomero && ['monomero', 'catalisador'].includes(this.mao!.id)) { const n = this.mao!.id === 'monomero' ? this.estado.monomero : this.estado.catalisador; if (n) txt = `${n} ${n === 1 ? 'gota' : 'gotas'}`; }
     if (z === 'dente') txt = this.estado.tecnica === 'perola' ? 'Trinca' : 'Conduto';
-    const pz = z ? this.zonas[z].clone().add(z === 'dente' ? (this.estado.tecnica === 'perola' ? V(-1.9, 0.6, 1.2) : V(-1.2, 0, 0.6)) : z === 'po' ? V(0.6, 0, 2.2) : V(-1.6, 0.05, -0.9)) : null;
+    const pz = z ? this.zonas[z].clone().add(z === 'dente' ? (this.estado.tecnica === 'perola' ? V(-1.9, 0.6, 1.2) : V(-1.2, 0, 0.6)) : z === 'po' ? V(0.6, 0, 2.2) : z === 'liquido' && w < 700 ? V(-1.2, -0.7, 3.2) : V(-1.6, 0.05, -0.9)) : null; // no celular, a etiqueta fica na frente do suporte, sem cobrir os casulos
     por(this.etq.alvo, pz, txt, false);
   }
 

@@ -24,6 +24,8 @@ class Som {
     o.connect(g).connect(c.destination); o.start(t); o.stop(t + dur + 0.02);
   }
   gota() { this.tom(620, 1500, 0.07, 0.10); this.tom(1300, 780, 0.10, 0.045, 0.05); }
+  /** estalos da rosca do Catalyst V */
+  rosca(estalos: number, dur: number) { for (let i = 0; i < estalos; i++) this.tom(1900, 1150, 0.018, 0.022, (i + 0.5) * dur / estalos, 'triangle'); }
   pegar() { this.tom(2300, 1500, 0.028, 0.035, 0, 'triangle'); }
   pousar() { this.tom(420, 190, 0.05, 0.06, 0, 'triangle'); }
   feito() { this.tom(784, 784, 0.22, 0.045); this.tom(1175, 1175, 0.34, 0.04, 0.09); }
