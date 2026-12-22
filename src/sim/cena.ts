@@ -562,7 +562,9 @@ export class Bancada {
 
   private alvoCamera(): { p: THREE.Vector3; a: THREE.Vector3; larg: number; dx: number; dy: number } {
     const larga = this.tela.clientWidth >= 900, bulk = this.estado.tecnica === 'bulk';
-    if (this.vista === 'intro') return larga ? { p: V(-8, 9.5, 27), a: V(0.2, 1.6, 0.6), larg: 32, dx: 0.165, dy: -0.02 } : { p: V(-7, 13, 25), a: V(0.2, 1, 1), larg: 19, dx: 0, dy: 0.17 };
+    // na abertura, o kit ocupa só o espaço livre à direita do texto (430 px mais margens)
+    const livre = 0.95 - 460 / Math.max(900, this.tela.clientWidth);
+    if (this.vista === 'intro') return larga ? { p: V(-8, 9.5, 27), a: V(0.2, 1.6, 0.6), larg: Math.max(32, 20.5 / livre), dx: Math.max(0.165, 0.48 - livre / 2), dy: -0.02 } : { p: V(-7, 13, 25), a: V(0.2, 1, 1), larg: 19, dx: 0, dy: 0.17 };
     const g = guia(this.estado); let v: Vista = 'bancada';
     if (this.mao && g && (this.mao.id === g.ferramenta)) v = g.zona === 'dente' ? 'dente' : 'casulo';
     if (etapa(this.estado) === 'fim' || (etapa(this.estado) === 'excesso' && !this.mao)) v = 'dente';
