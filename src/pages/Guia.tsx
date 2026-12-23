@@ -12,7 +12,7 @@ const BULK: [string, string, string][] = [
   ['b-dose', 'Líquido ativado', 'Em outro casulo, dose 4 gotas de Quick Monomer e 1 de Catalyst V. Mexa de leve com a espátula de mistura.'],
   ['b-virar', 'Vire o pó sobre o líquido', 'Vire o casulo do pó sobre o do líquido ativado. É sempre o pó que vai por cima. No cartão do fabricante, a medida sai do dosador direto para o líquido.'],
   ['b-misturar', 'Misture até ficar cremoso', 'Misture logo com a espátula. São cerca de 80 segundos a 23 °C, contados do início da mistura.'],
-  ['b-injetar', 'Preencha o conduto', 'Com a seringa de inserção, leve o cimento do fundo para a borda. Ela é um recurso desta prática: o cartão do fabricante mostra a aplicação com pincel.'],
+  ['b-injetar', 'Preencha o conduto', 'Com a seringa de inserção, leve o cimento do fundo para a borda. Na prática, o conduto tem uma trinca na parede, e o cimento entra nela também. A seringa é um recurso desta prática: o cartão do fabricante mostra a aplicação com pincel.'],
   ['b-pino', 'Assente e segure', 'Posicione o pino antes que o cimento gelifique e mantenha sem movimento.'],
   ['b-excesso', 'Remova o excesso borrachoide', 'Retire a sobra antes da polimerização completa, que leva de 7 a 8 minutos.'],
 ];

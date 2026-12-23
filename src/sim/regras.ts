@@ -171,7 +171,7 @@ export function instrucao(s: Estado): string {
     case 'virar': return 'Pegue o casulo do pó e vire sobre o líquido ativado.';
     case 'misturar': return 'Misture com a espátula até ficar cremoso. São 80 segundos a partir do primeiro movimento.';
     case 'injetar':
-      return s.seringa < 1 ? 'Carregue a seringa de inserção com o cimento do casulo.' : 'Injete do fundo para a borda, recuando a ponta.';
+      return s.seringa < 1 ? 'Carregue a seringa de inserção com o cimento do casulo.' : 'Injete do fundo para a borda, recuando a ponta. O cimento entra também na trinca.';
     case 'pino': return 'Assente o pino no conduto antes que o cimento gelifique.';
     case 'excesso':
       return s.presa < JANELA[0]
@@ -180,7 +180,7 @@ export function instrucao(s: Estado): string {
     default:
       return s.tecnica === 'perola'
         ? 'A trinca está recoberta. Aguarde a presa sem mexer.'
-        : 'Pino assentado e excesso removido.';
+        : 'Trinca preenchida, pino assentado e excesso removido.';
   }
 }
 

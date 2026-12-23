@@ -126,7 +126,7 @@ export default function Simulador() {
               <strong>Técnica da pérola</strong><span>Pincel, líquido e pó separados, sobre uma trinca</span>
             </button>
             <button onClick={() => iniciar('bulk')} disabled={pronto !== 'sim'}>
-              <strong>Bulk-Mix</strong><span>Mistura no casulo, para assentar um pino</span>
+              <strong>Bulk-Mix</strong><span>Mistura no casulo, para um conduto com trinca e pino</span>
             </button>
           </div>
           <p className="nota" aria-live="polite">{pronto === 'nao' ? 'Montando a bancada…' : 'Cada prática leva de 2 a 4 minutos.'}</p>

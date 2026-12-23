@@ -64,7 +64,7 @@ export class Bancada {
   private montePo!: THREE.Mesh; private casuloPo = new THREE.Group(); private montinho!: THREE.Mesh; private fio!: THREE.Mesh; private molhado = { value: 0 }; private nivel = 0;
   private gotas: { m: THREE.Mesh; v: number; ate: number }[] = []; private poeira!: THREE.Points; private poeiraD: { v: THREE.Vector3; vida: number }[] = []; private poeiraI = 0;
   private molar?: THREE.Group; private faixa?: K.FaixaTrinca; private deposito?: THREE.Mesh; private espalha = [0, 0, 0];
-  private raiz?: THREE.Group; private coluna?: K.ColunaCimento; private colunaM?: THREE.Mesh; private excesso?: THREE.Mesh; private brilhoCanal?: THREE.MeshPhysicalMaterial; private nivelCanal = -1;
+  private raiz?: THREE.Group; private coluna?: K.ColunaCimento; private naTrinca?: K.CimentoTrinca; private colunaM?: THREE.Mesh; private excesso?: THREE.Mesh; private brilhoCanal?: THREE.MeshPhysicalMaterial; private nivelCanal = -1;
   private pote?: THREE.Group; private gaze?: THREE.Group; private carga: Awaited<ReturnType<typeof K.carregarMolar>> | null = null;
   private obs: ResizeObserver; private calmo = matchMedia('(prefers-reduced-motion: reduce)').matches; private fim = false;
   private limpar: (() => void)[] = [];
@@ -228,7 +228,7 @@ export class Bancada {
 
       const g = K.criarRaiz(M, this.molhado); this.raiz = g; g.scale.setScalar(K.RAIZ.escala); g.position.set(DENTE.x, 6.35, DENTE.z); g.rotation.y = -0.16; G.add(g);
       this.brilhoCanal = g.userData.parede.material;
-      this.coluna = new K.ColunaCimento(); const claro = M.resina.clone(); claro.color.set('#ffffff'); this.colunaM = new THREE.Mesh(this.coluna.geometria, claro); this.colunaM.castShadow = this.colunaM.receiveShadow = true; this.colunaM.visible = false; g.add(this.colunaM);
+      this.coluna = new K.ColunaCimento(); const claro = M.resina.clone(); claro.color.set('#ffffff'); this.colunaM = new THREE.Mesh(this.coluna.geometria, claro); this.colunaM.castShadow = this.colunaM.receiveShadow = true; this.colunaM.visible = false; this.naTrinca = new K.CimentoTrinca(claro); g.add(this.colunaM, this.naTrinca.malha);
       this.excesso = K.criarExcesso(M); (this.excesso.material as THREE.MeshPhysicalMaterial).color.set('#ffffff'); this.excesso.position.y = K.RAIZ.topo + 0.1; this.excesso.visible = false; g.add(this.excesso);
       const base = K.criarBaseDente(M, 2.4, 1.5); base.position.copy(DENTE); G.add(base);
       const garra = new THREE.Mesh(K.torno([[0, 0], [0.72, 0, 0.05], [0.8, 0.75, 0.12], [0.62, 0.82, 0.05], [0, 0.82]], 64), M.acoFosco); garra.position.set(DENTE.x + 0.2, 1.38, DENTE.z - 0.06); garra.castShadow = true; G.add(garra);
@@ -628,7 +628,7 @@ export class Bancada {
     // conduto
     if (this.coluna && this.colunaM && s.tecnica === 'bulk') {
       const n = s.canal * 0.86 + s.pino * 0.14; this.colunaM.visible = n > 0.01;
-      if (Math.abs(n - this.nivelCanal) > 0.002) { this.nivelCanal = n; this.coluna.nivel(n); }
+      if (Math.abs(n - this.nivelCanal) > 0.002) { this.nivelCanal = n; this.coluna.nivel(n); this.naTrinca?.nivel(n); }
       const rig = Math.min(1, s.idadeMistura / 80) * 0.25 + s.presa * 0.3; (this.colunaM.material as THREE.MeshPhysicalMaterial).roughness = 0.16 + rig;
       const ex = this.excesso!, k = THREE.MathUtils.smoothstep(s.pino, 0.55, 1) * (1 - s.excesso); ex.visible = k > 0.02; ex.scale.set(0.72 + 0.28 * k, 0.72 + 0.28 * k, Math.max(0.05, k)); (ex.material as THREE.MeshPhysicalMaterial).roughness = 0.16 + s.presa * 0.5;
     }
@@ -688,7 +688,7 @@ export class Bancada {
     let z: Zona | null = this.zona ?? (this.mao && g?.ferramenta === this.mao.id ? g.zona : null); if (!this.mao || etapa(this.estado) === 'fim') z = null;
     let txt = z ? NOME_ZONA[z] : '';
     if (z === 'liquido' && this.estado.monomero && ['monomero', 'catalisador'].includes(this.mao!.id)) { const n = this.mao!.id === 'monomero' ? this.estado.monomero : this.estado.catalisador; if (n) txt = `${n} ${n === 1 ? 'gota' : 'gotas'}`; }
-    if (z === 'dente') txt = this.estado.tecnica === 'perola' ? 'Trinca' : 'Conduto';
+    if (z === 'dente') txt = this.estado.tecnica === 'perola' ? 'Trinca' : w < 700 ? 'Conduto' : 'Conduto com trinca';
     const pz = z ? this.zonas[z].clone().add(z === 'dente' ? (this.estado.tecnica === 'perola' ? V(-1.9, 0.6, 1.2) : V(-1.2, 0, 0.6)) : z === 'po' ? V(0.6, 0, 2.2) : z === 'liquido' && w < 700 ? V(-1.2, -0.7, 3.2) : V(-1.6, 0.05, -0.9)) : null; // no celular, a etiqueta fica na frente do suporte, sem cobrir os casulos
     por(this.etq.alvo, pz, txt, false);
   }

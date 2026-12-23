@@ -4,7 +4,7 @@ Simulador de bancada em 3D e guia de uso do cimento Super-Bond, em português. S
 
 | Página | O que tem |
 | --- | --- |
-| Simulador | Técnica da pérola (trinca em molar) e Bulk-Mix (pino em raiz seccionada) |
+| Simulador | Técnica da pérola (trinca em molar) e Bulk-Mix (pino em raiz seccionada, com trinca no conduto) |
 | Guia | Doses, tempos e etapas ilustradas, com versão para impressão |
 | Química | O que acontece na interface, hipoclorito e um teste rápido |
 | Estudos | 15 referências conferidas no PubMed, cada uma com seu limite |

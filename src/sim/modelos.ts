@@ -400,12 +400,71 @@ function meiaCasca(y0: number, y1: number, raio: (y: number) => number, dentro: 
   return g;
 }
 
+/* Trinca do conduto: desce pela parede do fundo, desvia para a direita e sai na face do corte. */
+export const TRINCA = { y0: 2.75, y1: -4.6 };
+const trincaT = (y: number) => THREE.MathUtils.clamp((TRINCA.y0 - y) / (TRINCA.y0 - TRINCA.y1), 0, 1);
+const trincaAng = (y: number) => {
+  const t = trincaT(y), k = 1 - SS(t, 0.8, 1);
+  return Math.PI * 1.5 - 0.1 + (Math.PI / 2 + 0.1) * Math.pow(Math.max(0, t - 0.6) / 0.4, 6) + k * (0.085 * Math.sin(y * 2.3) + 0.045 * Math.sin(y * 5.7 + 1) + 0.02 * Math.sin(y * 13));
+};
+const trincaMeia = (y: number) => 0.085 * (1 + 0.22 * Math.sin(y * 3.1) + 0.12 * Math.sin(y * 7.9));
+
+/** Parede do conduto com o sulco da trinca. As colunas da malha acompanham o sulco, que sai nítido. */
+function paredeTrincada() {
+  const pos: number[] = [], cor: number[] = [], idx: number[] = [], ny = 260, nl = 36, nr = 24;
+  const d = [-3, -2, -1.35, -1, -0.7, -0.35, 0, 0.35, 0.7, 1, 1.35, 2, 3], col = nl + d.length + nr, fim = Math.PI * 2;
+  const base = new THREE.Color('#cfae76'), mancha = new THREE.Color('#8a5a2c'), fundo = new THREE.Color('#1d0f06'), c = new THREE.Color();
+  for (let i = 0; i <= ny; i++) {
+    const y = L(RAIZ.fundoPreparo, RAIZ.topo, i / ny), r = raioCanal(y), t = trincaT(y), f = Math.min(1, t * 6) * (y < TRINCA.y1 ? 0 : 1);
+    const ac = trincaAng(y), w = L(0.02, trincaMeia(y), f) / r, a0 = ac - 3 * w, a1 = ac + 3 * w;
+    for (let j = 0; j < col; j++) {
+      const g = j - nl, u = g >= 0 && g < d.length ? d[g] : null;
+      const livre = u !== null ? ac + u * w : g < 0 ? L(Math.PI, a0, j / nl) : L(a1, fim, (g - d.length + 1) / nr);
+      const a = Math.min(livre, fim - (col - 1 - j) * 0.0015), m = u === null ? 9 : Math.abs(u);
+      const rr = r + 0.34 * f * (1 - SS(m, 0.3, 1));
+      pos.push(eixoRaiz(y) + Math.cos(a) * rr, y, Math.sin(a) * rr);
+      c.copy(base).lerp(mancha, f * 0.75 * (1 - SS(m, 1, 3))).lerp(fundo, f * (1 - SS(m, 0.55, 1.05))); cor.push(c.r, c.g, c.b);
+    }
+  }
+  for (let i = 0; i < ny; i++) for (let j = 0; j < col - 1; j++) { const a = i * col + j, b = a + 1, e = a + col, h = e + 1; idx.push(a, b, e, b, h, e); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(cor, 3)); g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+
+/** Eixo da trinca na face do corte, da parede do conduto (u = 0) para dentro da dentina (u = 1). */
+const trincaCorte = (u: number): [number, number] => [
+  eixoRaiz(TRINCA.y1) + raioCanal(TRINCA.y1) - 0.03 + 1.5 * u, TRINCA.y1 - 1.75 * Math.pow(u, 1.15) + Math.min(1, u * 5) * (0.075 * Math.sin(u * 15) + 0.04 * Math.sin(u * 37)),
+];
+const NT = 90;
+/** Fita da trinca na face do corte. `cheia` é o cimento, abaulado; sem ela, é a fenda vazia. */
+function fitaTrinca(cheia: boolean) {
+  const pos: number[] = [], idx: number[] = [], s = [-1, -0.5, 0, 0.5, 1];
+  for (let i = 0; i <= NT; i++) {
+    const u = i / NT, [x, y] = trincaCorte(u), [xa, ya] = trincaCorte(Math.max(0, u - 0.01)), [xb, yb] = trincaCorte(Math.min(1, u + 0.01)), l = Math.hypot(xb - xa, yb - ya);
+    const w = 0.1 * (1 - Math.pow(u, 1.6)) * (1 + 0.18 * Math.sin(u * 23)) + 0.006;
+    for (const k of s) pos.push(x - ((yb - ya) / l) * w * k, y + ((xb - xa) / l) * w * k, cheia ? 0.016 + 0.045 * (1 - k * k) * Math.min(1, w / 0.06) : 0.008);
+  }
+  for (let i = 0; i < NT; i++) for (let j = 0; j < 4; j++) { const a = i * 5 + j, b = a + 1, c = a + 5, e = c + 1; idx.push(a, c, b, b, c, e); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals(); return g;
+}
+/** Cimento que entra na trinca. `nivel` segue a altura do cimento no conduto (0 a 1). */
+export class CimentoTrinca {
+  malha: THREE.Mesh;
+  constructor(mat: THREE.Material) { this.malha = new THREE.Mesh(fitaTrinca(true), mat); this.malha.receiveShadow = true; this.nivel(0); }
+  nivel(k: number) {
+    const y = L(RAIZ.fundoPreparo, RAIZ.topo, k), n = Math.round(NT * SS(y, TRINCA.y1 - 0.1, TRINCA.y1 + 3.6));
+    this.malha.visible = n > 0; this.malha.geometry.setDrawRange(0, n * 24);
+  }
+}
+
 export function criarRaiz(M: Materiais, molhado: { value: number }) {
   const g = new THREE.Group();
   const cemento = fis({ color: '#d9bd8c', roughness: 0.62 }), esmalte = fis({ color: '#f1ece0', roughness: 0.22, clearcoat: 0.7 });
   g.add(malha(meiaCasca(RAIZ.apice, 0, raioRaiz, false), cemento), malha(meiaCasca(0, RAIZ.topo, raioRaiz, false, 20), esmalte));
-  const parede = fis({ color: '#cfae76', roughness: 0.6, side: THREE.DoubleSide });
-  g.add(malha(meiaCasca(RAIZ.fundoPreparo, RAIZ.topo, raioCanal, true), parede));
+  const parede = fis({ color: '#ffffff', vertexColors: true, roughness: 0.6, side: THREE.DoubleSide });
+  g.add(malha(paredeTrincada(), parede));
+  const fenda = new THREE.Mesh(fitaTrinca(false), fis({ color: '#1d0f06', roughness: 0.9 })); fenda.receiveShadow = true; g.add(fenda);
 
   // face do corte: textura com esmalte, dentina e túbulos dentinários
   const W = 1024, H = 2048, sx = W / 10, sy = H / 19.4, X = (x: number) => (x + 5) * sx, Y = (y: number) => (RAIZ.topo + 0.4 - y) * sy;
@@ -426,6 +485,9 @@ export function criarRaiz(M: Materiais, molhado: { value: number }) {
       for (let y = 0; y >= RAIZ.apice; y -= 0.1) c.lineTo(X(eixoRaiz(y) + s * raioRaiz(y)), Y(y));
       c.strokeStyle = '#c29a5e'; c.lineWidth = 26; c.stroke();
     }
+    // dentina manchada em volta da trinca
+    c.lineCap = c.lineJoin = 'round';
+    for (const [lw, al] of [[46, 0.1], [32, 0.14], [21, 0.22]]) { c.beginPath(); for (let u = 0; u <= 1; u += 0.02) { const [x, y] = trincaCorte(u); c.lineTo(X(x), Y(y)); } c.strokeStyle = `rgba(138,90,44,${al})`; c.lineWidth = lw; c.stroke(); }
   });
   const fa = new THREE.Shape();
   const n = 120, contorno: THREE.Vector2[] = [];
